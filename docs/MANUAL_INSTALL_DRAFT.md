@@ -10,6 +10,34 @@ installation, service activation, media initialization, or host changes.**
 | SPEC | v1.0 (see `docs/SPEC.md`; safety subset in generated `docs/INVARIANTS.md`) |
 | Installer state | `install.sh` is sandbox-only (locked); this draft does **not** unlock it |
 | Every command below | **NOT AUTHORIZED** — shown for review of intent only |
+| Reviewed base | branch head `4749e3d710a7ee65dfbcaa4c179c75d1e310ca93` (2026-11-30); re-pin at approval time |
+
+## Decisions for approval (recommendations — nothing is approved)
+
+Every recommendation below is **"Recommended — pending John's approval"**. A
+recommendation is not an approval; nothing here authorizes execution. The
+blank approval record at the end of this section is the only place a decision
+becomes effective, and only when John fills it in.
+
+| Decision | Recommended resolution | Main alternative | What John would be approving | Where |
+|---|---|---|---|---|
+| State directory location/ownership | Nested `state_dir`: `/var/lib/mediaflow/state`, `mediaflow:media 2775`; parent stays `root:root 755`; `evidence/` untouched | Change ownership of the top-level directory to `mediaflow:media 2775` | The `state_dir` config edit and creation of the nested directory (one added entry under an unchanged parent) | C.3 item 1, C.7 (option D) |
+| Account creation | Create user `mediaflow` and groups `mediaflow`+`media` (all observed absent) | Reuse existing accounts (none exist to reuse) | Stage 1's `groupadd`/`useradd` commands | C.3 item 2, Stage 1 |
+| `render`/`video` membership | Do **not** add `mediaflow` to them (the unit's `SupplementaryGroups=` supplies them; the groups are shared with `jellyfin,john,ether`) | Add the memberships (installer parity) | Skipping the two `usermod` lines | C.3 item 2, inventory item 4, Stage 1 |
+| Procedure form | Hand-run for the host-only stages, with a read-only manifest reconciliation after each writing stage | A reviewed helper script | The hand-run procedure, its checkpoints, and the reconciliation step | C.6, Stage 2 reconciliation |
+| Venv network policy | One online window: the five hashed, binary-only lock wheels plus `setuptools` for the local package build; offline wheelhouse fallback | A fully offline wheelhouse from the start | The network window (or the wheelhouse route) and its scope | C.3 item 5, Stage 2 (7) |
+| Secrets | Install example placeholders at the host-only stage; real tokens supplied by John only at CHECKPOINT 2, never through the repository or chat | Supplying tokens earlier | Placeholder installation now, and the token-handling rule | C.3 item 4, Stage 2 (8), F.3 |
+
+### Approval record (to be filled in by John — every cell intentionally blank)
+
+| Decision | Approved option | Date |
+|---|---|---|
+| State directory location/ownership |  |  |
+| Account creation |  |  |
+| `render`/`video` membership |  |  |
+| Procedure form |  |  |
+| Venv network policy |  |  |
+| Secrets |  |  |
 
 ## A. Scope and current state
 
@@ -162,9 +190,9 @@ Action labels: **create** (new artifact), **preserve** (must not be modified),
 | 9 | `config.toml` | from `config/config.toml.example`, mode 0644 | create | `install.sh:357`. Target observed absent (fact sheet, section D) — no conflict. Example ships `root = "/srv/media"`, `dry_run = true` (`config/config.toml.example`). **`dry_run` must stay `true`** until the `docs/QUESTIONS.md` list is clear. |
 | 10 | Secret files `tmdb.env`, `notify.env` | from `config/*.env.example`, mode 0640 `root:mediaflow` | create + unresolved content | `install.sh:358-361`. Targets observed absent (fact sheet) — no conflict. Real tokens are a John-supplied input; the example files are placeholders. |
 | 11 | Preset dirs `presets.d/`, `experimental/` | mode 0750 `root:mediaflow` | create | `install.sh:334-335`; presets 0644 from `presets/*.toml` (`install.sh:362-368`). With `/etc/mediaflow` observed absent (fact sheet), these subdirectories cannot pre-exist. |
-| 12 | State dir `/var/lib/mediaflow` | mode 2775 `mediaflow:media` | preserve-if-existing / create-if-absent | `install.sh:266, 242-255`: existing state and `evidence/` are preserved untouched; an existing **root:root 0755** state dir is refused pending a separately approved ownership decision; an existing manifest refuses overwrite (`install.sh:252`). |
-| 13 | State subdirs `backup/`, `logs/` | mode 2775 `mediaflow:media` | create | `install.sh:336-337`. |
-| 14 | Install manifest `/var/lib/mediaflow/install-manifest.json` | written by the installing run | create | Schema 2 (`install.sh:267-306`). Must exist after any approved install run; never removed by rollback. |
+| 12 | State dir `/var/lib/mediaflow/state` (**nested** — recommended, pending approval) | mode 2775 `mediaflow:media` | create (nested; parent `root:root 755` and `evidence/` preserved untouched) | C.3 item 1 / C.7 option D. The parent gains exactly one added entry; `install.sh:243-249` never triggers (the nested dir is new). `state_dir` is a config key (`config.py:48, 436`) — the installed `config.toml` must point here (Stage 2 step 9). |
+| 13 | State subdirs `/var/lib/mediaflow/state/backup`, `/state/logs` | mode 2775 `mediaflow:media` | create (only if absent) | `install.sh:336-337`, under the nested `state_dir` per config (`config.py:261, 265`). |
+| 14 | Install manifest `/var/lib/mediaflow/state/install-manifest.json` | written by the installing run | create | Schema 2 (`install.sh:267-306`); path = `STATE_DIR/install-manifest.json` (`install.sh:36`). Must exist after any approved install run; never removed by rollback (protected by path via `/var/lib/mediaflow` and by name). |
 | 15 | Media root `/srv/media`, `movies/`, and the pipeline tree | mode 2775 `mediaflow:media` | **out of scope for host-only**; create only at the separately approved media-initialization stage | The installer's own media block creates `/srv/media`, `movies/`, and `_pipeline/convert/movies/<5 preset dirs>` (`install.sh:371-375`); the documented gated initializer `tools/media_init.py` creates a **fuller** set — `_pipeline`, `_pipeline/inbox`, `_pipeline/convert`, `_pipeline/convert/movies/<5 presets>`, `_pipeline/work`, `_pipeline/review`, `_pipeline/failed`, `_pipeline/trash`, all mode 2775 (`tools/media_init.py:12-26`). It refuses `/srv/media` without `MEDIAFLOW_MEDIA_INIT_APPROVED=1` (`:52-53`), refuses symlink components (`:29-39, 76-77`), and **fails closed without `MEDIAFLOW_MEDIA_INIT_UID`/`_GID` under `--apply`** (`:65-71`). Unresolved: `/srv/media` is now observed to exist, `john:jellyfin 755` (fact sheet, section D) — its contents, free space, and the one-filesystem requirement (`docs/QUESTIONS.md` HW-030) remain unverified; also which of the two layouts an approved initialization would use. |
 | 16 | Docs `/usr/share/doc/mediaflow` | mode 0755 `root:root`, contents of repo `docs/` | create (only if absent) | `install.sh:346-347`. Observed absent (fact sheet, section D) — no conflict. |
 | 17 | systemd units (5 files) | `systemd/mediaflow*.service|timer` → `/etc/systemd/system/`, mode 0644 | create (only if absent) | `install.sh:379-388`. Observed absent, and all five units report `LoadState=not-found` (fact sheet) — no conflict, and the service-state gate would pass on this input. A masked unit (symlink to `/dev/null`) would still block the install at the gate (see C.2). |
@@ -190,9 +218,10 @@ No ownership, access, or existing-artifact conflict is silently resolved: any
    mode/owner of `/opt/mediaflow`, `/etc/mediaflow`, `/var/lib/mediaflow`,
    `/srv/media`, `/usr/share/doc/mediaflow`, `/run/mediaflow`,
    `/usr/lib/jellyfin-ffmpeg/{ffmpeg,ffprobe}`, `/dev/dri/renderD128`.
+   **Produced 2026-11-26** — see the fact sheet in section D.
 4. Explicit John approval recorded for: the inventory (B), the chosen account
    plan (items 1–4), the state-directory ownership decision (C.3), and each
-   subsequent stage.
+   subsequent stage — via the approval record at the top of this document.
 
 ### C.2 Conflicts and preservation requirements
 
@@ -216,34 +245,76 @@ No ownership, access, or existing-artifact conflict is silently resolved: any
 - Secrets (`tmdb.env`, `notify.env`) never live in `config.toml`
   (`config/config.toml.example` header).
 
-### C.3 Outstanding ownership/permission decisions (open, ranked by consequence)
+### C.3 Outstanding ownership/permission decisions — now with recommendations
 
-1. **State directory ownership/mode.** An existing root:root 0755
-   `/var/lib/mediaflow` blocks `state.db` creation; the installer refuses and
-   demands "a separately approved metadata decision" (`install.sh:243-249`).
-   Observed on john-server 2026-11-26 (section D fact sheet): the directory
-   exists in exactly that state, containing only `evidence/`. The draft does
-   **not** choose an outcome. Options: change ownership to `mediaflow:media`
-   2775, relocate `state_dir`, nest a new `state_dir` under the existing
-   root-owned directory, or stop — consequences per option in the
-   decision brief (C.7).
-2. **Account creation vs reuse** (items 1–4): the host facts are now
-   **observed** (fact sheet, section D, 2026-11-26): user `mediaflow` absent;
-   groups `mediaflow` and `media` absent; `render` (GID 991) and `video`
-   (GID 44) present with members `jellyfin,john,ether`. Still open: whether
-   to create the missing accounts (Stage 1), and — separately — whether to
-   add `mediaflow` to the existing `render`/`video` groups. The service does
-   not need those memberships (`systemd/mediaflow.service:12` supplies
-   `SupplementaryGroups=render video` to the unit's process); outside the
-   unit (e.g. the F.2 doctor command via `sudo -u mediaflow`) they could
-   matter. Unresolved.
-3. **Media root** (`/srv/media`): existence, owner, mode, free space, single
-   filesystem with every pipeline path (SAF-8; `docs/QUESTIONS.md` HW-030) —
-   unresolved and out of host-only scope anyway.
-4. **Secret provisioning**: who supplies real TMDb/notify tokens, and when
-   (`/etc/mediaflow/*.env`, 0640 `root:mediaflow`).
-5. **Network policy for the venv build** (item 6): online window vs fully
-   offline wheel supply — unresolved.
+Each recommendation is **"Recommended — pending John's approval"**; the
+approval record at the top of this document is the only decision record.
+
+1. **State directory ownership/mode — Recommended: nested `state_dir`
+   (`/var/lib/mediaflow/state`, `mediaflow:media 2775`), leaving the parent
+   `root:root 755` and `evidence/` untouched.** The observed starting state
+   (fact sheet, section D, 2026-11-26): `/var/lib/mediaflow` is `root:root
+   755` with only `evidence/`; `install.sh:243-249` refuses exactly this for
+   a top-level state dir. The nested option was evaluated against the code in
+   C.7 (option D): the units' `ReadWritePaths` already covers it, rollback's
+   `is_relative_to` keeps it protected, the guard config follows
+   `state_dir`, and the service gets **no write permission on the parent**,
+   so it cannot rename or move the `evidence/` entry. Main alternative
+   (change the top-level ownership to `mediaflow:media 2775`) would work but
+   gives the service write permission on the parent — the rename/move
+   exposure for `evidence/` described in C.7. What John would be approving:
+   the `state_dir` config edit and the creation of the nested directory —
+   nothing else changes on the host. **Recommended — pending John's
+   approval.**
+2. **Accounts and memberships — Recommended: create user `mediaflow` and
+   groups `mediaflow`+`media` (all observed absent, fact sheet); do **not**
+   add `mediaflow` to the existing `render`/`video` groups.** The service
+   needs neither membership: `Group=media` sets the primary group directly
+   (`systemd/mediaflow.service:11`) and `SupplementaryGroups=render video`
+   (`:12`) supplies the device groups to the unit's process. The shared
+   groups (`render`, `video` — members `jellyfin,john,ether`) stay
+   untouched. Alternatives and the one place membership could still matter
+   (an out-of-unit doctor run) are in C.7's reasoning and F.2/F.3. What John
+   would be approving: Stage 1's `groupadd`/`useradd` commands, and skipping
+   the two render/video `usermod` lines. **Recommended — pending John's
+   approval.**
+3. **Media root** (`/srv/media`): observed `john:jellyfin 755` (fact sheet).
+   **Out of scope for this pass**: it blocks CHECKPOINT 3 only. No
+   recommendation is made here and none of the options touch real media
+   ownership or permissions; contents, free space, and the single-filesystem
+   requirement (SAF-8, HW-030) remain unverified.
+4. **Secret provisioning — Recommended: install the example placeholders at
+   the host-only stage (mode 0640 `root:mediaflow`); real tokens supplied by
+   John only at CHECKPOINT 2, never through the repository or chat.**
+   Evidence: `load_secrets` (`src/mediaflow/config.py:952-998`) treats
+   missing files as normal and reads `TMDB_READ_TOKEN` from `tmdb.env` (the
+   TMDb v4 read token used for title lookups) and `NOTIFY_URL` from
+   `notify.env` (the optional ntfy/webhook/Healthchecks URL used by the
+   notifier, `src/mediaflow/cli.py:93, 421`); the shipped examples have both
+   keys commented out, so a placeholder installation yields
+   `token=None`/`url=None` — TMDb enrichment and notifications are simply
+   disabled, with no crash. What John would be approving: placeholder
+   installation now, and the rule that real tokens never pass through the
+   repository or chat. **Recommended — pending John's approval.**
+5. **Venv network policy — Recommended: one online window covering the five
+   hashed, binary-only lock wheels plus `setuptools` for the local package
+   build; then no further network need.** Evidence: `requirements.lock`
+   pins `babelfish==0.6.1`, `guessit==4.5.3`, `python-dateutil==4.0.0`,
+   `rebulk==6.0.2`, `tzdata==2026.6` — all pure-Python projects, so
+   `py3-none-any` wheels are interpreter-agnostic and are *likely* available
+   for Python 3.14.4; this is **unverified**. `pip install --no-deps
+   /opt/mediaflow` builds the local package with
+   `setuptools.build_meta` (`pyproject.toml`) under build isolation, which
+   downloads `setuptools` — the online window must cover it. Builder-reported
+   evidence: the development sandbox runs Python 3.14.4 with this lock
+   installed and the full suite passes — the pinned set installs and imports
+   on 3.14.4. Fallback: an offline wheelhouse built on any networked machine
+   (`pip download -d <wheelhouse> -r requirements.lock`) and installed with
+   `--no-index --find-links`. Read-only availability check before any write:
+   `pip install --dry-run --require-hashes --only-binary=:all: -r
+   /opt/mediaflow/requirements.lock` (touches only PyPI reads and pip's
+   cache). What John would be approving: the network window and its scope,
+   or the wheelhouse route. **Recommended — pending John's approval.**
 
 ### C.4 Unverified hardware and deployment prerequisites
 
@@ -264,27 +335,65 @@ No ownership, access, or existing-artifact conflict is silently resolved: any
 | Service activation (`daemon-reload`, `enable`, `start`) | host-only accepted (F.2); CHECKPOINT 2 approval; HW-006..013 relevant; secrets provisioned; `dry_run` still `true` |
 | Media initialization and real processing | CHECKPOINT 3 approval; `/srv/media` observed `john:jellyfin 755` (fact sheet) — contents, free space and SAF-8 single-filesystem check still unverified (HW-030); HW-001..005, 014, 015, 018..030; `dry_run=false` only after `docs/QUESTIONS.md` is clear |
 
-### C.6 Open decision: procedure form (unchosen)
+### C.6 Procedure form — Recommended: hand-run, with a read-only manifest
+reconciliation after each writing stage (**pending John's approval**)
 
-If an installation is ever approved, it could be performed either as the
-hand-run procedure this draft describes, or by a **separately reviewed helper
-script** written for that future approval. Tradeoff, stated without choosing:
+**Recommended — pending John's approval:** the host-only stages are performed
+by hand exactly as written in section D, and every writing stage is followed
+by the read-only reconciliation check below, which compares the manifest's
+`created_files` to what the filesystem actually shows. No helper script is
+proposed or provided.
 
-- **Hand-run (this draft):** no new code to review or trust; every command is
-  individually visible; but it is error-prone in exactly the places rollback
-  depends on — manifest transcription, hash fill-in, ordering — and nothing
-  validates the result (see the Stage 2 manifest limitation).
-- **Reviewed helper script:** deterministic ordering, automatic manifest and
-  hash handling, repeatable; but it is new privileged code requiring its own
-  review, tests, and approval, and it recreates a subset of `install.sh` —
-  with the risk of drifting from the installer or being mistaken for a
-  general-purpose installer. It would also need the same scratch/containment
-  discipline if it ever ran in rehearsal.
+Read-only reconciliation (NOT AUTHORIZED; paste per invocation — this is a
+command list, not a stored script; adjust the manifest path if a different
+option was approved):
 
-The choice belongs to the reviewer; this draft does not make it. Until it is
-made, no implementation work for either form is authorized.
+```sh
+# read-only, NOT AUTHORIZED: compare manifest created_files to disk
+python3 -c 'import json, hashlib, os
+m = json.load(open("/var/lib/mediaflow/state/install-manifest.json"))
+bad = 0
+for it in m.get("created_files", []):
+    p, k, h = it.get("path", ""), it.get("kind", ""), it.get("sha256")
+    if not os.path.exists(p):
+        print("MISSING", k, p); bad += 1; continue
+    if k == "FILE" and os.path.isfile(p) and h:
+        if hashlib.sha256(open(p, "rb").read()).hexdigest() != h:
+            print("HASH-MISMATCH", p); bad += 1; continue
+    print("ok", k, p)
+print("entries with problems:", bad)
+'
+# read-only, NOT AUTHORIZED: no undocumented files in the managed roots
+find /opt/mediaflow /usr/share/doc/mediaflow /etc/mediaflow -xdev -printf '%y %p\n' | sort
+```
 
-### C.7 Decision brief — C.3 item 1: state directory ownership (resolves nothing)
+Any `MISSING` or `HASH-MISMATCH` line, or an undocumented file in a managed
+root, is a stop-and-decide — it feeds directly into the section-E rollback
+scope, which trusts the manifest.
+
+**Alternatives and why not chosen:** a reviewed helper script would give
+deterministic ordering, automatic manifest/hash handling, and repeatability,
+but it is new privileged code needing its own review, tests, and approval,
+recreates a subset of `install.sh`, risks being mistaken for a general-purpose
+installer, and for a one-shot, four-stage, individually approved sequence the
+transcription risk is bounded by the reconciliation check above.
+
+**What would make the helper script the better choice:** if the stages are
+expected to be re-run or extended (upgrades, additional hosts), if the
+manifest format or destination layout changes after approval, if the
+reconciliation needs to grow beyond one manifest (for example proving the
+absence of extra files across large trees), or if an approved run ever shows
+a transcription-induced `MISSING`/`HASH-MISMATCH` — at that point a script,
+reviewed and tested with the same discipline as any code change, becomes the
+lower-risk path. **Recommended — pending John's approval.**
+
+### C.7 Decision brief — C.3 item 1: state directory ownership
+
+**Recommended — pending John's approval: option D, the nested `state_dir`**
+(`/var/lib/mediaflow/state`, `mediaflow:media 2775`; parent left `root:root
+755`; `evidence/` untouched). The four options below are all still stated so
+the recommendation can be checked against the alternatives; nothing is
+resolved until the approval record at the top of this document is filled in.
 
 Inputs read for this brief: `config/config.toml.example`, `src/mediaflow/config.py`,
 `src/mediaflow/engine.py`, `src/mediaflow/guards.py`, `src/mediaflow/daemon.py`,
@@ -370,9 +479,11 @@ existing evidence subdirectories keep their owners (`root:root 755`,
   `media`, which `Group=media` requires anyway — carries the **same exposure**
   as a `mediaflow:media 2775` parent; ownership of the parent is irrelevant
   to rename/unlink. `ReadWritePaths=/var/lib/mediaflow` (all three units)
-  permits the write; `ProtectSystem=strict` does not cover `/var/lib`. The
-  moved tree stays intact but the protected path no longer contains it, and a
-  same-named replacement could be created in its place.
+  **re-opens** the parent for writing — `ProtectSystem=strict` makes the whole
+  hierarchy read-only except the listed `ReadWritePaths`, so it is the
+  ReadWritePaths entry, not an absence of protection, that permits the write.
+  The moved tree stays intact but the protected path no longer contains it,
+  and a same-named replacement could be created in its place.
 - The service **cannot** rename/delete entries *inside* `evidence/` (that
   needs write on `evidence/` itself, `root:root 755`), cannot modify
   `20261123T042753` (755 root:root), and has no access at all to
@@ -544,7 +655,7 @@ Read-only replication of the installer's conflict and precondition checks
 # useful. Read-only either way.
 for p in /etc/mediaflow/config.toml /etc/mediaflow/tmdb.env /etc/mediaflow/notify.env \
          /etc/systemd/system/mediaflow.service /etc/systemd/system/mediaflow-trash.timer \
-         /etc/systemd/system/mediaflow-doctor.timer /var/lib/mediaflow/install-manifest.json \
+         /etc/systemd/system/mediaflow-doctor.timer /var/lib/mediaflow/state/install-manifest.json \
          /etc/systemd/system/mediaflow-trash.service /etc/systemd/system/mediaflow-doctor.service; do
   if [ -L "$p" ]; then echo "symlink $p -> $(readlink "$p")";
   elif [ -e "$p" ]; then echo "exists: $p"; else echo "absent: $p"; fi
@@ -757,18 +868,21 @@ media directories are deliberately absent here (Stage 5 only).
 # (install.sh:140-142: "if [[ -e \"$path\" ]]; then return 0; fi") and never
 # resets owner/mode on them. GNU install -d on an EXISTING directory would
 # apply the given owner/mode — so every install -d below is "only if absent";
-# the state directory and its subdirectories are preserve-if-existing.
+# the existing /var/lib/mediaflow tree is preserve-ALWAYS (only one added entry).
 # File installs mirror install_file's real (non-rehearsal) form with explicit
 # -o/-g (install.sh:150-158); the rehearsal form omits them, this draft does not.
-# (1) state directory first: the manifest's parent (install.sh:266) —
-#     preserve-if-existing (inventory item 12; decision C.3 item 1 first)
-install -d -o mediaflow -g media -m 2775 /var/lib/mediaflow   # only if absent; <VERIFY: C.3 decision 1 first>
-# (2) manifest next — see "Manifest ordering" below (install.sh:267-306)
+# (1) nested state directory first: the manifest's parent (recommended option
+#     D, C.3 item 1 / C.7) — parent /var/lib/mediaflow stays root:root 755 and
+#     gains exactly this one entry; evidence/ is untouched
+install -d -o mediaflow -g media -m 2775 /var/lib/mediaflow/state   # only if absent
+# (2) manifest next, INSIDE the nested state dir — see "Manifest ordering"
+#     below (install.sh:267-306)
 # (3) configuration directories (install.sh:333-335) — only if absent
 install -d -o root -g mediaflow -m 0750 /etc/mediaflow
 install -d -o root -g mediaflow -m 0750 /etc/mediaflow/presets.d /etc/mediaflow/experimental
-# (4) state subdirectories (install.sh:336-337) — only if absent; preserve-if-existing
-install -d -o mediaflow -g media -m 2775 /var/lib/mediaflow/backup /var/lib/mediaflow/logs
+# (4) state subdirectories, under the NESTED state_dir (install.sh:336-337;
+#     config.py:261, 265 derive them from state_dir) — only if absent
+install -d -o mediaflow -g media -m 2775 /var/lib/mediaflow/state/backup /var/lib/mediaflow/state/logs
 # (5) code tree (install.sh:338-345) — only if absent (existing tree = conflict)
 install -d -o root -g root -m 0755 /opt/mediaflow
 cp -R <repo>/pyproject.toml <repo>/requirements.lock <repo>/README.md <repo>/src <repo>/tools <repo>/docs /opt/mediaflow/
@@ -785,6 +899,13 @@ install -o root -g mediaflow -m 0640 <repo>/config/tmdb.env.example /etc/mediafl
 install -o root -g mediaflow -m 0640 <repo>/config/notify.env.example /etc/mediaflow/notify.env # placeholder contents; real tokens are a John-supplied input
 install -o root -g root -m 0644 <repo>/presets/*.toml /etc/mediaflow/presets.d/                # glob matches the five top-level presets only; presets/experimental/ is a directory and is not matched
 install -o root -g root -m 0644 <repo>/presets/experimental/1080p-best-x265-mp4.toml /etc/mediaflow/experimental/1080p-best-x265-mp4.toml
+# (9) state_dir edit — RECOMMENDED (option D), pending John's approval;
+#     a separate, explicit step. Point state_dir at the nested directory so
+#     the doctor and the service read state.db, backup/, logs/,
+#     capabilities.json, status.json and progress.json there
+#     (config.py:257-277; doctor.py:663). The file keeps mode 0644 root:root;
+#     the validator requires only an absolute path (config.py:793-797).
+sed -i 's|^state_dir = .*|state_dir = "/var/lib/mediaflow/state"|' /etc/mediaflow/config.toml
 ```
 
 #### Manifest ordering (what a manual run would have to reproduce)
@@ -792,10 +913,13 @@ install -o root -g root -m 0644 <repo>/presets/experimental/1080p-best-x265-mp4.
 Grounded in `install.sh:266-306` (write) and `install.sh:160-187`
 (`finalize_manifest`, EXIT trap). The installer's actual order is:
 
-1. Create the manifest's parent `/var/lib/mediaflow` (mode 2775) — the only
-   write that happens before the manifest exists (`install.sh:266`).
-2. Write `/var/lib/mediaflow/install-manifest.json` **before every other
-   write**: schema 2 with the pinned revision, repo, `host_only`, `test_mode`,
+1. Create the manifest's parent — under the recommended nested option,
+   `/var/lib/mediaflow/state` (mode 2775 `mediaflow:media`) — the only write
+   that happens before the manifest exists (`install.sh:266` creates the
+   state dir; the nested location follows the approved `state_dir`).
+2. Write `/var/lib/mediaflow/state/install-manifest.json` **before every
+   other write**: schema 2 with the pinned revision, repo, `host_only`,
+   `test_mode`,
    `model: "create-only"`, `replaced: []`, `preserved` (path/uid/gid/mode of
    any pre-existing state/evidence), and `principals`
    (`install.sh:267-306`). At this point `created_files` contains **only
@@ -851,9 +975,10 @@ choice is registered in C.6).
 | 9 `config.toml` | Stage 2 (8) | `install -o root -g root -m 0644` from example |
 | 10 `tmdb.env`, `notify.env` | Stage 2 (8) | `install -o root -g mediaflow -m 0640` from examples; real contents John-supplied |
 | 11 `presets.d/`, `experimental/` + presets | Stage 2 (3, 8) | dirs 0750 `root:mediaflow` (only if absent); five presets + experimental preset via `install -o root -g root -m 0644` |
-| 12 `/var/lib/mediaflow` | Stage 2 (1) | `install -d` 2775 `mediaflow:media` (only if absent; **preserve-if-existing**; decision C.3 item 1 first) |
-| 13 `backup/`, `logs/` | Stage 2 (4) | `install -d` 2775 `mediaflow:media` (only if absent; **preserve-if-existing**) |
-| 14 install manifest | Stage 2 (2, hash fill-in at end) | see "Manifest ordering" |
+| 12 `/var/lib/mediaflow/state` (nested) | Stage 2 (1) | `install -d` 2775 `mediaflow:media` (only if absent; parent `root:root 755` gains this one entry; recommended option D) |
+| 13 `state/backup/`, `state/logs/` | Stage 2 (4) | `install -d` 2775 `mediaflow:media` (only if absent; under the nested `state_dir`) |
+| 14 install manifest | Stage 2 (2, hash fill-in at end) | `/var/lib/mediaflow/state/install-manifest.json`; see "Manifest ordering" |
+| 14b `state_dir` config edit | Stage 2 (9) | `sed -i` on `/etc/mediaflow/config.toml` → `state_dir = "/var/lib/mediaflow/state"` (0644 `root:root` preserved; recommended option D) |
 | 15 media root set | Stage 5 | `tools/media_init.py` behind CHECKPOINT 3 — not a Stage 2 command |
 | 16 `/usr/share/doc/mediaflow` | Stage 2 (6) | `install -d` 0755 `root:root` (only if absent) + `cp -R docs/.` |
 | 17 five systemd units | Stage 3 | `install -o root -g root -m 0644` (Stage 3; targets must be absent) |
@@ -927,7 +1052,7 @@ in this task**):
 | E-4 | Limitation | The `removed` report overstates: nonexistent paths and directories that could not be pruned are still appended to the output (`:135-141, 169-171`). Any future rollback must be verified with independent `find`/`stat` checks, not by trusting the list. |
 | E-5 | Limitation | Accounts/groups (Stage 1) are not manifest artifacts — the manifest records principals only as "created-or-existing" (`install.sh:296-301, 319-330`) — and rollback never touches accounts. Reversal is a separate, explicitly approved manual action (`userdel`/`groupdel` **NOT AUTHORIZED** here). |
 | E-6 | Limitation | There is no upgrade path. A repeat run over an existing installation is a conflict (`install.sh:226-239`); recovery from a half-approved manual state is a per-artifact decision, not a tool. |
-| E-7 | Boundary (corrected 2026-11-26) | Failure **before** the manifest write = preflight refusal, nothing written, nothing to roll back. Failure **after the manifest write but before `export MF_CREATED_FINAL`** (`install.sh:397`) = the manifest contains **only the state-directory `DIR` entry with a null hash**: paths created in that window (config dirs, `backup/`/`logs/`, the code tree, docs, config files, units) are not in `created_files` and are therefore **outside the rollback tool's scope**, and no hashes exist for them (`finalize_manifest` can only iterate recorded entries; `install.sh:160-186`). Any command failure in that window aborts into it under `set -e` (e.g., a failed `cp -R` at `install.sh:339-345`). Failure **after the export** = `finalize_manifest` appends the complete list and hashes it. The existing test injects `MEDIAFLOW_INSTALL_FAIL_AFTER="config"` (`tests/test_deployment_safety_round3.py:169-182`), which fires **after** the export (`install.sh:398-401`), so it covers only the post-export case: it asserts each `created_files` item *has* a `sha256` key (`:177` — key presence, not non-null values) and does **not** cover the pre-export window. A failure during a Stage 2 manual execution before the manifest step has no tool support at all. Not repaired here. |
+| E-7 | Boundary (corrected 2026-11-26) | Failure **before** the manifest write = preflight refusal, nothing written, nothing to roll back. Failure **after the manifest write but before `export MF_CREATED_FINAL`** (`install.sh:397`) = the manifest contains **only the state-directory `DIR` entry with a null hash**: paths created in that window (config dirs, `backup/`/`logs/`, the code tree, docs, config files, units) are not in `created_files` and are therefore **outside the rollback tool's scope**, and no hashes exist for them (`finalize_manifest` can only iterate recorded entries; `install.sh:160-186`). Any command failure in that window aborts into it under `set -e` (e.g., a failed `cp -R` at `install.sh:339-345`). Failure **after the export** = `finalize_manifest` appends the complete list and hashes it. The existing test injects `MEDIAFLOW_INSTALL_FAIL_AFTER="config"` (`tests/test_deployment_safety_round3.py:169-182`), which fires **after** the export (`install.sh:398-401`), so it covers only the post-export case: it asserts each `created_files` item *has* a `sha256` key (`:177` — key presence, not non-null values) and does **not** cover the pre-export window. A failure during a Stage 2 manual execution before the manifest step has no tool support at all — which is what the C.6 reconciliation check is for after each writing stage. Not repaired here. |
 | E-8 | Checked, no gap found at this revision | `NEVER_REMOVE_NAMES` (`tools/install_rollback.py:50`: `install-manifest.json`, `evidence`, `backup`, `logs`) applies by file name at every depth, including inside `/opt/mediaflow`. The copied trees (`pyproject.toml`, `requirements.lock`, `README.md`, `src/`, `tools/`, `docs/`) were scanned at the starting reference: **no path matches any of those names**, so no copied artifact is spuriously protected. This is revision-specific: a future tree containing a directory named `logs`, `backup`, or `evidence` under the prefix would be shielded from rollback. |
 
 Preserved unconditionally under all failure modes: `/srv/media` and everything
@@ -949,25 +1074,39 @@ readiness** (`docs/DEPLOYMENT_SAFETY_HANDOFF.md` "Stop point").
 
 After an approved Stage 1–3 sequence, host-only acceptance requires:
 
-1. `install-manifest.json` exists at `/var/lib/mediaflow/` with schema 2,
-   correct revision, and finalized hashes for created files.
+1. `install-manifest.json` exists at `/var/lib/mediaflow/state/` with schema
+   2, correct revision, and finalized hashes for created files.
 2. Read-only checks (approved, on-host): the five unit files exist under
    `/etc/systemd/system/`; `systemctl is-active` reports inactive and
    `is-enabled` reports disabled/static for each — **no** activation occurred.
-3. `sudo -u mediaflow -g media /opt/mediaflow/venv/bin/mediaflow --config /etc/mediaflow/config.toml doctor --json`
-   (NOT AUTHORIZED; proposed) exits 0/2/3/4 with no crash, in dry-run, with
-   hardware probes still unchecked.
-4. Configuration preserved: `dry_run = true`; secrets 0640 `root:mediaflow`.
-5. Pre-existing evidence/state metadata unchanged (compare with the Stage 0
-   fact sheet).
+3. Non-encoding doctor run (NOT AUTHORIZED; proposed):
+   `sudo -u mediaflow -g media /opt/mediaflow/venv/bin/mediaflow --config /etc/mediaflow/config.toml doctor --json`
+   exits 0/2/3/4 with no crash, in dry-run — **without** `--capabilities`.
+   Under the recommended no-membership decision the process is not in
+   `render`/`video`, so it cannot open `/dev/dri/renderD128`
+   (`root:render 0660`, fact sheet) and hardware probes would report
+   missing/unknown; that is expected here and honest — capability
+   verification is deferred to the activation stage, where the unit's
+   `SupplementaryGroups=render video` applies without any membership.
+4. Configuration: `dry_run = true`; `state_dir = "/var/lib/mediaflow/state"`;
+   secrets 0640 `root:mediaflow`.
+5. Pre-existing `/var/lib/mediaflow` tree unchanged: parent still `root:root
+   755` with exactly one added entry (`state/`), `evidence/` and its two
+   subdirectories untouched (compare with the Stage 0 fact sheet).
 6. Explicitly **out of acceptance**: service activation, timers, real encoder
-   runs, media initialization, registry status changes.
+   runs, media initialization, registry status changes, and hardware
+   capability probes.
 
 ### F.3 Later-stage acceptance (defined, not authorized)
 
 - **Service activation acceptance** (after CHECKPOINT 2): journal shows clean
-  start; in-unit `doctor` matches out-of-unit results; HW-006..013 evidence
-  recorded; secret redaction confirmed (HW-040); daemon still `dry_run=true`.
+  start; in-unit `doctor` matches out-of-unit results; **hardware capability
+  probes run inside the unit context** — `SupplementaryGroups=render video`
+  (`systemd/mediaflow.service:12`) gives the process device access without
+  any account membership, which is how the render/video no-membership
+  recommendation stays compatible with HW-001..005 verification;
+  HW-006..013 evidence recorded; secret redaction confirmed (HW-040); daemon
+  still `dry_run=true`.
 - **Media processing acceptance** (after CHECKPOINT 3): `media_init` gate
   evidence; first real encode under HW-001..005/014/015/024/042 checks;
   `docs/QUESTIONS.md` items moved to `verified-on-hardware` only by recorded
@@ -980,3 +1119,32 @@ After an approved Stage 1–3 sequence, host-only acceptance requires:
 - It does not claim approval for any command it contains.
 - It does not claim that passing sandbox tests establishes production
   readiness.
+
+## G. Optional later work (listed, not done)
+
+Sandbox evidence that would raise confidence in the recommended path. **Each
+item is a separate future task needing its own authorization**; none is
+performed by this draft, and none substitutes for John's approval:
+
+- A scratch rehearsal with a **nested state_dir**: run the real `install.sh`
+  in rehearsal mode with `MEDIAFLOW_INSTALL_STATE_DIR` set to a directory
+  *inside* the validated scratch root (for example
+  `$SCRATCH/state`), plus a nested `$STATE_DIR/backup`/`logs` layout, to
+  exercise nested creation, the manifest at the nested path, and
+  `finalize_manifest` end-to-end inside the sandbox containment.
+- A rehearsal plus `tools/install_rollback.py --apply` against that nested
+  manifest, confirming the rollback scope and the never-remove behavior with
+  the nested layout.
+- A doctor run in the sandbox against a scratch config whose `state_dir` is
+  nested, covering the missing-`capabilities.json` pre-activation path
+  (`doctor.py:663-669`) and `_write_capabilities`' parent self-heal.
+- A `pip install --dry-run --require-hashes --only-binary=:all: -r
+  requirements.lock` resolution on Python 3.14.4 in the sandbox (network
+  read), confirming wheel availability for the five pinned packages and the
+  `setuptools` build requirement for the local package install.
+- An install-lock test variant asserting a nested `STATE_DIR` passes
+  containment and reaches the later preflight, mirroring the recommended
+  layout.
+
+Each of these would be sandbox-only work under the existing scratch
+discipline; none touches the host.
