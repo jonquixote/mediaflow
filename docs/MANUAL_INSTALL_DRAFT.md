@@ -276,7 +276,12 @@ approval record at the top of this document is the only decision record.
    untouched. Alternatives and the one place membership could still matter
    (an out-of-unit doctor run) are in C.7's reasoning and F.2/F.3. What John
    would be approving: Stage 1's `groupadd`/`useradd` commands, and skipping
-   the two render/video `usermod` lines. **Recommended — pending John's
+   the two render/video `usermod` lines. The draft **keeps
+   `usermod -aG media mediaflow`** (Recommended — pending John's approval)
+   purely for installer parity with `install.sh:315-317`: the `media` group
+   is created by this same stage, is empty, and has no shared members, so the
+   parity cost is nil — and the unit does not require it (`Group=media` sets
+   the process's primary group directly). **Recommended — pending John's
    approval.**
 3. **Media root** (`/srv/media`): observed `john:jellyfin 755` (fact sheet).
    **Out of scope for this pass**: it blocks CHECKPOINT 3 only. No
@@ -310,10 +315,25 @@ approval record at the top of this document is the only decision record.
    installed and the full suite passes — the pinned set installs and imports
    on 3.14.4. Fallback: an offline wheelhouse built on any networked machine
    (`pip download -d <wheelhouse> -r requirements.lock`) and installed with
-   `--no-index --find-links`. Read-only availability check before any write:
-   `pip install --dry-run --require-hashes --only-binary=:all: -r
-   /opt/mediaflow/requirements.lock` (touches only PyPI reads and pip's
-   cache). What John would be approving: the network window and its scope,
+   `--no-index --find-links`. Read-only availability check before any write —
+   pointed at the **repository copy** of the lock, which exists before Stage 2
+   (the `/opt/mediaflow` copy does not exist yet):
+
+   ```sh
+   # read-only for the system, NOT AUTHORIZED; run from a checkout of the
+   # approved revision. Precondition: a pip for the host interpreter — the
+   # fact sheet shows python3 3.14.4 with venv/ensurepip importable, but
+   # whether `pip` or `python3 -m pip` is installed system-wide is
+   # unverified; if absent, run the check inside any venv created with
+   # `python3 -m ensurepip`, or after provisioning one.
+   python3 -m pip install --dry-run --require-hashes --only-binary=:all: \
+       -r <repo>/requirements.lock
+   ```
+
+   The dry run performs **network reads** of PyPI and writes **only to the
+   invoking user's pip cache** (typically `~/.cache/pip`) — no system path,
+   no venv, no install target is touched. What John would be approving: the
+   network window and its scope,
    or the wheelhouse route. **Recommended — pending John's approval.**
 
 ### C.4 Unverified hardware and deployment prerequisites
@@ -363,9 +383,28 @@ for it in m.get("created_files", []):
     print("ok", k, p)
 print("entries with problems:", bad)
 '
-# read-only, NOT AUTHORIZED: no undocumented files in the managed roots
-find /opt/mediaflow /usr/share/doc/mediaflow /etc/mediaflow -xdev -printf '%y %p\n' | sort
+# read-only, NOT AUTHORIZED: no undocumented files in the managed roots —
+# now including the nested state directory
+find /opt/mediaflow /usr/share/doc/mediaflow /etc/mediaflow /var/lib/mediaflow/state -xdev -printf '%y %p\n' | sort
+# read-only, NOT AUTHORIZED: the five unit files (individual files, not a
+# sweep of /etc/systemd/system — compare presence, owner and mode 0644
+# root:root against the manifest)
+stat -c '%y %U:%G %a %n' \
+  /etc/systemd/system/mediaflow.service \
+  /etc/systemd/system/mediaflow-trash.service \
+  /etc/systemd/system/mediaflow-trash.timer \
+  /etc/systemd/system/mediaflow-doctor.service \
+  /etc/systemd/system/mediaflow-doctor.timer
 ```
+
+What a human compares the output against: the `created_files` listing the
+first check prints (each on-disk path should appear exactly there, with
+matching kind and hash), and the Stage 0 fact sheet for the **preserved**
+inputs — `/var/lib/mediaflow` (still `root:root 755`, exactly one added
+entry `state/`), the two `evidence/` subdirectories, and everything outside
+the managed roots. Anything on disk that is not in the manifest and not a
+preserved input is undocumented; anything in the manifest that is missing on
+disk is a `MISSING`. Both are stop-and-decide.
 
 Any `MISSING` or `HASH-MISMATCH` line, or an undocumented file in a managed
 root, is a stop-and-decide — it feeds directly into the section-E rollback
@@ -475,10 +514,14 @@ existing evidence subdirectories keep their owners (`root:root 755`,
   decisive factor is **write permission on the parent directory**, not
   ownership of the entry: POSIX rename/unlink requires write+execute on the
   parent, and a `2775` parent with no sticky bit grants that to every member
-  of the group. So a `root:media 2775` parent — `mediaflow` being a member of
-  `media`, which `Group=media` requires anyway — carries the **same exposure**
-  as a `mediaflow:media 2775` parent; ownership of the parent is irrelevant
-  to rename/unlink. `ReadWritePaths=/var/lib/mediaflow` (all three units)
+  of the group. So a `root:media 2775` parent carries the **same exposure**
+  as a `mediaflow:media 2775` parent for the unit's process: `Group=media`
+  (`systemd/mediaflow.service:11`) sets that process's primary group to
+  `media` directly — it does **not** require, create, or consult a membership
+  entry — and group-write on the non-sticky parent is what grants
+  rename/unlink. (A `media` membership would extend the same exposure to
+  out-of-unit processes run as `mediaflow`.) Ownership of the parent is
+  irrelevant to rename/unlink. `ReadWritePaths=/var/lib/mediaflow` (all three units)
   **re-opens** the parent for writing — `ProtectSystem=strict` makes the whole
   hierarchy read-only except the listed `ReadWritePaths`, so it is the
   ReadWritePaths entry, not an absence of protection, that permits the write.
@@ -825,8 +868,29 @@ Expected outcome: the C.1 fact sheet, with every `<VERIFY:...>` placeholder in
 this document replaced by an observed value, and every B-inventory conflict
 listed explicitly.
 
+#### Stage 0 re-run — precondition to CHECKPOINT 1
+
+Host state can drift between the 2026-11-26 fact sheet and the day an
+approval is granted, so immediately before CHECKPOINT 1 the same read-only
+checks are re-run (all NOT AUTHORIZED for the builder; read-only for John),
+plus one new check for the recommended nested layout:
+
+```sh
+# read-only, NOT AUTHORIZED: drift re-run + nested-layout precondition
+stat -c '%U:%G %a %n' /opt/mediaflow /etc/mediaflow /var/lib/mediaflow /srv/media /usr/share/doc/mediaflow 2>&1
+ls -ld /run/mediaflow 2>&1
+[ -e /var/lib/mediaflow/state ] && echo "CONFLICT: nested state dir already exists" \
+                             || echo "absent: /var/lib/mediaflow/state (expected for option D)"
+```
+
+Any difference from the 2026-11-26 fact sheet — a destination that now
+exists, a unit that now loads, a group that appeared, or a nested state dir
+already present — is a stop-and-decide before any approval, not something to
+absorb silently.
+
 **STOP / CHECKPOINT 1 — approval to perform any write (Stage 1+).** Requires:
-fact sheet reviewed; C.3 decisions 1, 2 and 5 taken; inventory conflicts
+re-run clean (no drift, nested state dir absent); fact sheet reviewed; C.3
+decisions 1, 2 and 5 taken (per the approval record); inventory conflicts
 resolved per artifact.
 
 ### Stage 1 — accounts and groups (mutating; NOT AUTHORIZED)
@@ -841,17 +905,33 @@ useradd --system --gid mediaflow --home-dir /opt/mediaflow --no-create-home --sh
 # if getent group \"$grp\"; then usermod -aG \"$grp\" mediaflow; fi").
 # -aG takes a single comma-separated group list; a two-group form such as
 # "-aG render video mediaflow" would misparse, so these are separate calls.
-# Rationale note: the service does NOT need render/video membership —
+#
+# Media membership — RECOMMENDED (pending John's approval): keep it, for
+# installer parity with install.sh:315-317. The `media` group is created by
+# this same stage and is empty — no shared members — so the parity cost is
+# nil; the unit does not require it either (Group=media sets the process's
+# primary group directly, no membership needed).
+usermod -aG media mediaflow        # only if group media exists; parity + low consequence
+#
+# Render/video membership — SKIPPED under the recommendation (C.3 item 2):
 # systemd/mediaflow.service:12 supplies SupplementaryGroups=render video to
-# the unit's process, and :11 Group=media needs only the group to exist
-# (observed absent, fact sheet). The installer's loop adds memberships the
-# unit does not require; installer and unit differ. Membership could still
-# matter outside the unit (e.g. the F.2 doctor command via sudo -u, where
-# SupplementaryGroups does not apply). Whether to run the render/video
-# usermods at all is the separate open decision in C.3 item 2:
-usermod -aG media mediaflow        # only if group media exists
-usermod -aG render mediaflow       # group exists (observed); membership = open decision
-usermod -aG video mediaflow        # group exists (observed); membership = open decision
+# the unit's process, so the service never needs these memberships, and the
+# groups are shared with jellyfin, john and ether. These lines are shown
+# COMMENTED OUT for the recommended path; uncomment them only if John chooses
+# installer parity instead:
+# usermod -aG render mediaflow       # SKIPPED under the recommendation
+# usermod -aG video mediaflow        # SKIPPED under the recommendation
+#
+# If John instead chooses installer parity, Stage 1 becomes the installer's
+# loop verbatim — the two lines above uncommented:
+#   usermod -aG media mediaflow
+#   usermod -aG render mediaflow
+#   usermod -aG video mediaflow
+# (each only if the group exists, per install.sh:315-317). Consequence of
+# parity: the mediaflow account gains shared membership in groups that also
+# contain jellyfin, john and ether. Membership would matter only for
+# out-of-unit processes run as mediaflow (the unit itself is unaffected
+# either way; the current F.2 doctor step needs neither group).
 ```
 
 Effects: system account(s) exist. Reversal: see section E (accounts are not
@@ -935,6 +1015,14 @@ Grounded in `install.sh:266-306` (write) and `install.sh:160-187`
    for every `created_files` entry, `sha256` of the file bytes if it is a
    file, `null` otherwise, then writes the manifest back
    (`install.sh:160-186`).
+
+   Hash-timing detail for the manual procedure: `config.toml` is installed at
+   Stage 2 step (8) and **edited at step (9)** (the `state_dir` change), so
+   its recorded hash must be computed **after step (9)**. Hashing it at
+   install time would record the pre-edit bytes, and the C.6 reconciliation
+   check would flag `HASH-MISMATCH` on the final file. The same rule applies
+   to any file a later step touches: hash the final bytes, exactly as the
+   installer's end-of-run trap does.
 
 So the *installer* does **not** write the full created_files list up front;
 the complete list reaches the manifest only via `finalize_manifest` from
@@ -1082,12 +1170,24 @@ After an approved Stage 1–3 sequence, host-only acceptance requires:
 3. Non-encoding doctor run (NOT AUTHORIZED; proposed):
    `sudo -u mediaflow -g media /opt/mediaflow/venv/bin/mediaflow --config /etc/mediaflow/config.toml doctor --json`
    exits 0/2/3/4 with no crash, in dry-run — **without** `--capabilities`.
-   Under the recommended no-membership decision the process is not in
-   `render`/`video`, so it cannot open `/dev/dri/renderD128`
-   (`root:render 0660`, fact sheet) and hardware probes would report
-   missing/unknown; that is expected here and honest — capability
-   verification is deferred to the activation stage, where the unit's
-   `SupplementaryGroups=render video` applies without any membership.
+   The flag and its behavior, verified against the code: `--capabilities` is
+   a `store_true` option documented as "run explicitly approved hardware-only
+   capability probes", with `--backends` (default `qsv,vaapi`) and
+   `--accept-backends` (`none`/`qsv-required`/`vaapi-required`/`either`,
+   default `none`) beside it (`src/mediaflow/cli.py:589-592`);
+   `cmd_doctor` (`src/mediaflow/cli.py:433-449`) refuses `software` backends
+   with exit 2 and only sets `run_capabilities` when the flag is present;
+   `run_doctor` then runs the probes (`src/mediaflow/doctor.py:822-845`),
+   where `run_capability_tests` (`doctor.py:412-440`) yields tri-state facts
+   (`True`/`False`, or `None` for incomplete/deferred/spawn-failed) and
+   results are persisted via `_write_capabilities` (`doctor.py:662-669`,
+   which creates missing parent directories). Under the recommended
+   no-membership decision the F.2 process is not in `render`/`video`, so it
+   cannot open `/dev/dri/renderD128` (`root:render 0660`, fact sheet) and
+   hardware probes would report missing/unknown; that is expected here and
+   honest — capability verification is deferred to the activation stage,
+   where the unit's `SupplementaryGroups=render video` applies without any
+   membership.
 4. Configuration: `dry_run = true`; `state_dir = "/var/lib/mediaflow/state"`;
    secrets 0640 `root:mediaflow`.
 5. Pre-existing `/var/lib/mediaflow` tree unchanged: parent still `root:root
@@ -1104,9 +1204,13 @@ After an approved Stage 1–3 sequence, host-only acceptance requires:
   probes run inside the unit context** — `SupplementaryGroups=render video`
   (`systemd/mediaflow.service:12`) gives the process device access without
   any account membership, which is how the render/video no-membership
-  recommendation stays compatible with HW-001..005 verification;
-  HW-006..013 evidence recorded; secret redaction confirmed (HW-040); daemon
-  still `dry_run=true`.
+  recommendation stays compatible with HW-001..005 verification. The probe
+  command shape is the one documented at F.2 step 3 plus `--capabilities
+  --backends qsv,vaapi --accept-backends either` (flag semantics:
+  `src/mediaflow/cli.py:589-592`; tri-state probe facts:
+  `src/mediaflow/doctor.py:412-440`; persistence via `_write_capabilities`,
+  `doctor.py:662-669`); HW-006..013 evidence recorded; secret redaction
+  confirmed (HW-040); daemon still `dry_run=true`.
 - **Media processing acceptance** (after CHECKPOINT 3): `media_init` gate
   evidence; first real encode under HW-001..005/014/015/024/042 checks;
   `docs/QUESTIONS.md` items moved to `verified-on-hardware` only by recorded
