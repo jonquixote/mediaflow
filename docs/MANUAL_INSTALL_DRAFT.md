@@ -6,11 +6,11 @@ installation, service activation, media initialization, or host changes.**
 | Field | Value |
 |---|---|
 | Status | Draft for review; **unapproved**; no stage may be executed |
-| Starting reference | `2c73645a3da574fe16da1a646a89752063892707` (branch `pass-d-install-lock`; this draft is revised at its branch head — re-pin at approval time) |
+| Starting reference | `bc31c5093fb45b36e07672782d606638f07165ca` (branch `pass-d-install-lock`; this draft is revised at its branch head — re-pin at approval time) |
 | SPEC | v1.0 (see `docs/SPEC.md`; safety subset in generated `docs/INVARIANTS.md`) |
 | Installer state | `install.sh` is sandbox-only (locked); this draft does **not** unlock it |
 | Every command below | **NOT AUTHORIZED** — shown for review of intent only |
-| Reviewed base | branch head `a1db3597d8cc607680619ebf449dd558a533208b` for this documentation revision; re-pin at approval time |
+| Reviewed base | `bc31c5093fb45b36e07672782d606638f07165ca` for this documentation revision; re-pin at approval time |
 
 ## Delegated decisions (planning choices — no stage or command approved)
 
@@ -177,7 +177,7 @@ See the ranked register in section C.3; the canonical on-hardware list is
 
 ## B. Proposed installation inventory
 
-Source revision: `2c73645a3da574fe16da1a646a89752063892707` (must be re-pinned
+Source revision: `bc31c5093fb45b36e07672782d606638f07165ca` (must be re-pinned
 at approval time; the installer's own rehearsal flow pins `EXPECTED_SHA` to
 the checkout head).
 
@@ -201,7 +201,7 @@ Action labels: **create** (new artifact), **preserve** (must not be modified),
 | 12 | State dir `/var/lib/mediaflow/state` (**nested** — recommended, pending approval) | mode 2775 `mediaflow:media` | create (nested; parent `root:root 755` and `evidence/` preserved untouched) | C.3 item 1 / C.7 option D. The parent gains exactly one added entry; `install.sh:243-249` never triggers (the nested dir is new). `state_dir` is a config key (`config.py:48, 436`) — the installed `config.toml` must point here (Stage 2 step 9). |
 | 13 | State subdirs `/var/lib/mediaflow/state/backup`, `/state/logs` | mode 2775 `mediaflow:media` | create (only if absent) | `install.sh:336-337`, under the nested `state_dir` per config (`config.py:261, 265`). |
 | 14 | Install manifest `/var/lib/mediaflow/state/install-manifest.json` | written by the installing run | create | Schema 2 (`install.sh:267-306`); path = `STATE_DIR/install-manifest.json` (`install.sh:36`). Must exist after any approved install run; never removed by rollback (protected by path via `/var/lib/mediaflow` and by name). |
-| 15 | Media root `/srv/media`, `movies/`, and the pipeline tree | root proposed `john:media 2775`; managed children `mediaflow:media 2775` | **out of scope for host-only**; separately approved pre-activation layout, then CHECKPOINT 3 processing | The installer's own media block creates `/srv/media`, `movies/`, and `_pipeline/convert/movies/<5 preset dirs>` (`install.sh:371-375`); the documented gated initializer `tools/media_init.py` creates a **fuller** set — `_pipeline`, `_pipeline/inbox`, `_pipeline/convert`, `_pipeline/convert/movies/<5 presets>`, `_pipeline/work`, `_pipeline/review`, `_pipeline/failed`, `_pipeline/trash`, all mode 2775 (`tools/media_init.py:12-26`). It refuses resolved `/srv/media` without `MEDIAFLOW_MEDIA_INIT_APPROVED=1` (`:51-53`), refuses symlink components still visible after that resolution (`:29-39, 61-63, 76-77`), and **fails closed without `MEDIAFLOW_MEDIA_INIT_UID`/`_GID` under `--apply`** (`:65-71`). Supplied-root symlinks can be dereferenced before those checks, so an external physical-path precheck is required. The helper omits `movies/` and always creates five preset folders; the pre-activation layout and subsequent two-folder conversion scope are defined, but not approved, in `docs/CHECKPOINT_3_PLAN.md`. Unresolved: `/srv/media` is observed `john:jellyfin 755` (fact sheet) — its contents, free space, and one-filesystem requirement (`docs/QUESTIONS.md` HW-030) remain unverified. |
+| 15 | Media root `/srv/media`, existing `movies/`, `music/`, `tv/`, and the new pipeline tree | Recommended minimal option: preserve existing root/media ownership and modes; `_pipeline` `mediaflow:media 2775`; add only `user:mediaflow:rwx` ACL on `movies/` | **out of scope for host-only**; separately approved pre-activation layout, then CHECKPOINT 3 processing | The installer's own media block creates `/srv/media`, `movies/`, and `_pipeline/convert/movies/<5 preset dirs>` (`install.sh:371-375`); the documented gated initializer `tools/media_init.py` creates a **fuller** set — `_pipeline`, `_pipeline/inbox`, `_pipeline/convert`, `_pipeline/convert/movies/<5 presets>`, `_pipeline/work`, `_pipeline/review`, `_pipeline/failed`, `_pipeline/trash`, all mode 2775 (`tools/media_init.py:12-26`). It refuses resolved `/srv/media` without `MEDIAFLOW_MEDIA_INIT_APPROVED=1` (`:51-53`), refuses symlink components still visible after that resolution (`:29-39, 61-63, 76-77`), and **fails closed without `MEDIAFLOW_MEDIA_INIT_UID`/`_GID` under `--apply`** (`:65-71`). Supplied-root symlinks can be dereferenced before those checks, so an external physical-path precheck is required. The helper omits `movies/` and always creates five preset folders; the pre-activation layout and subsequent two-folder conversion scope are defined, but not approved, in `docs/CHECKPOINT_3_PLAN.md`. John now reports root `john:jellyfin 755`, movies/music `john:agentwork 2775`, tv `john:john 775`, no `_pipeline`, and one ext4 root with `333G` free. The minimal ACL option preserves those existing owners/modes; the broader alternative converts only root/movies to `john:media 2775`. All are John-reported planning facts requiring read-only reconfirmation, including actual `st_dev`, ACL mask, and free bytes. |
 | 16 | Docs `/usr/share/doc/mediaflow` | mode 0755 `root:root`, contents of repo `docs/` | create (only if absent) | `install.sh:346-347`. Observed absent (fact sheet, section D) — no conflict. |
 | 17 | systemd units (5 files) | `systemd/mediaflow*.service|timer` → `/etc/systemd/system/`, mode 0644 | create (only if absent) | `install.sh:379-388`. Observed absent, and all five units report `LoadState=not-found` (fact sheet) — no conflict, and the service-state gate would pass on this input. A masked unit (symlink to `/dev/null`) would still block the install at the gate (see C.2). |
 | 18 | Runtime dir `/run/mediaflow` | mode 2775, `mediaflow:media` | create by systemd, not by the install | `User=mediaflow`, `Group=media`, `RuntimeDirectory=mediaflow`, `RuntimeDirectoryMode=2775` (`systemd/mediaflow.service:10-12,20-22`). Observed absent (fact sheet, section D). Whether `doctor` works pre-activation without it remains unresolved (verify at F.2). |
@@ -346,7 +346,7 @@ approval record at the top of this document is the only decision record.
    ```sh
    # NOT AUTHORIZED: network reads plus writes to the explicitly approved
    # wheelhouse and pip cache; this is not the read-only lock check below.
-   python3 -m pip download -d <wheelhouse> -r <repo>/requirements.lock 'setuptools>=69'
+   python3 -m pip download -d <wheelhouse> -r <trusted-checkout>/requirements.lock 'setuptools>=69'
    ```
 
    Read-only availability check for the **five lock wheels only** — pointed at
@@ -362,10 +362,12 @@ approval record at the top of this document is the only decision record.
    # unverified; if absent, run the check inside any venv created with
    # `python3 -m ensurepip`, or after provisioning one.
    python3 -m pip install --dry-run --require-hashes --only-binary=:all: \
-       -r <repo>/requirements.lock
+       -r <trusted-checkout>/requirements.lock
    ```
 
-   The lock-only dry run performs **network reads** of PyPI and writes **only
+   These early C.3 commands use `<trusted-checkout>` (possibly on another
+   machine), not Stage 0B's later `$REPO` export variable. The lock-only dry
+   run performs **network reads** of PyPI and writes **only
    to the invoking user's pip cache** (typically `~/.cache/pip`) — no system
    path, venv, or install target is touched. Setuptools availability needs a
    separate resolution/download check; it is not inferred from this command.
@@ -941,6 +943,58 @@ re-run clean (no drift, nested state dir absent); fact sheet reviewed; C.3
 decisions 1, 2 and 5 taken (per the approval record); inventory conflicts
 resolved per artifact.
 
+### Stage 0B — clean pinned-source export on john-server (temporary writes; NOT AUTHORIZED)
+
+CHECKPOINT 1's approval must explicitly include this temporary export. Do not
+copy from a possibly dirty working checkout. `git archive` reads the pinned
+commit object, not uncommitted working-tree changes. The following commands
+are run individually on john-server; the current reviewed pin is shown and must
+be re-pinned if John approves a different revision. No cleanup is authorized:
+retain the export through acceptance, with removal a separate later decision.
+
+```sh
+# proposed, NOT AUTHORIZED: identify the trusted checkout and exact commit.
+TRUSTED_CHECKOUT=<trusted-checkout-on-john-server>
+PINNED_SHA=bc31c5093fb45b36e07672782d606638f07165ca
+# This must print exactly the same 40-hex commit before archive creation.
+git -C "$TRUSTED_CHECKOUT" rev-parse HEAD
+test "$(git -C "$TRUSTED_CHECKOUT" rev-parse HEAD)" = "$PINNED_SHA"
+git -C "$TRUSTED_CHECKOUT" rev-parse "$PINNED_SHA^{commit}"
+
+# NOT AUTHORIZED: create a fresh temporary export directory and archive the
+# commit, not the checkout's working tree. mktemp prints a unique path; retain
+# and review that path. Do not reuse an existing export.
+EXPORT_PARENT="$(mktemp -d /tmp/mediaflow-export.XXXXXXXX)"
+git -C "$TRUSTED_CHECKOUT" archive --format=tar \
+  --output="$EXPORT_PARENT/mediaflow.tar" "$PINNED_SHA"
+mkdir "$EXPORT_PARENT/tree"
+tar -xf "$EXPORT_PARENT/mediaflow.tar" -C "$EXPORT_PARENT/tree"
+REPO="$EXPORT_PARENT/tree"
+# Every later $REPO reference in this document means this extracted tree.
+# Keep this variable in the same reviewed shell/session; do not substitute the
+# original working checkout.
+
+# NOT AUTHORIZED: independently verify the extracted Git tree object. Initialize
+# verification metadata in a SEPARATE temporary directory, not in $REPO, so the
+# extracted source stays exactly the archive contents. This does not alter the
+# trusted checkout. write-tree must equal the pinned commit's tree.
+git -C "$TRUSTED_CHECKOUT" rev-parse "$PINNED_SHA^{tree}"
+git init --quiet "$EXPORT_PARENT/verify"
+git --git-dir="$EXPORT_PARENT/verify/.git" --work-tree="$REPO" config core.autocrlf false
+git --git-dir="$EXPORT_PARENT/verify/.git" --work-tree="$REPO" config core.filemode true
+git --git-dir="$EXPORT_PARENT/verify/.git" --work-tree="$REPO" add -A
+test "$(git --git-dir="$EXPORT_PARENT/verify/.git" --work-tree="$REPO" write-tree)" = \
+  "$(git -C "$TRUSTED_CHECKOUT" rev-parse "$PINNED_SHA^{tree}")"
+# Re-confirm that the trusted checkout did not move during export.
+test "$(git -C "$TRUSTED_CHECKOUT" rev-parse HEAD)" = "$PINNED_SHA"
+```
+
+A failed SHA test, archive error, or non-empty pre-existing export is a stop.
+The `write-tree` comparison verifies the extracted file tree, including Git's
+recorded executable bits; it does not validate host ownership, ACLs, mounts,
+or later build products. The manifest's `repo` value is this export path and
+its `revision` is `$PINNED_SHA`.
+
 ### Stage 1 — accounts and groups (mutating; NOT AUTHORIZED)
 
 ```sh
@@ -1021,20 +1075,20 @@ install -d -o root -g media -m 0750 /etc/mediaflow/presets.d /etc/mediaflow/expe
 install -d -o mediaflow -g media -m 2775 /var/lib/mediaflow/state/backup /var/lib/mediaflow/state/logs
 # (5) code tree (install.sh:338-345) — only if absent (existing tree = conflict)
 install -d -o root -g root -m 0755 /opt/mediaflow
-cp -R <repo>/pyproject.toml <repo>/requirements.lock <repo>/README.md <repo>/src <repo>/tools <repo>/docs /opt/mediaflow/
+cp -R $REPO/pyproject.toml $REPO/requirements.lock $REPO/README.md $REPO/src $REPO/tools $REPO/docs /opt/mediaflow/
 # (6) documentation (install.sh:346-347) — only if absent (existing dir = conflict)
-install -d -o root -g root -m 0755 /usr/share/doc/mediaflow && cp -R <repo>/docs/. /usr/share/doc/mediaflow/
+install -d -o root -g root -m 0755 /usr/share/doc/mediaflow && cp -R $REPO/docs/. /usr/share/doc/mediaflow/
 # (7) venv and package (install.sh:349-353)
 python3 -m venv /opt/mediaflow/venv
 /opt/mediaflow/venv/bin/pip install --require-hashes --only-binary=:all: -r /opt/mediaflow/requirements.lock
 /opt/mediaflow/venv/bin/pip install --no-deps /opt/mediaflow
 # (8) configuration files (install.sh:357-368) — file targets must be absent
 #     (the Stage 0 conflict check refuses any existing file)
-install -o root -g root -m 0644 <repo>/config/config.toml.example /etc/mediaflow/config.toml   # dry_run stays true
-install -o root -g media -m 0640 <repo>/config/tmdb.env.example /etc/mediaflow/tmdb.env    # placeholder contents; real tokens are a John-supplied input
-install -o root -g media -m 0640 <repo>/config/notify.env.example /etc/mediaflow/notify.env # placeholder contents; real tokens are a John-supplied input
-install -o root -g root -m 0644 <repo>/presets/*.toml /etc/mediaflow/presets.d/                # glob matches the five top-level presets only; presets/experimental/ is a directory and is not matched
-install -o root -g root -m 0644 <repo>/presets/experimental/1080p-best-x265-mp4.toml /etc/mediaflow/experimental/1080p-best-x265-mp4.toml
+install -o root -g root -m 0644 $REPO/config/config.toml.example /etc/mediaflow/config.toml   # dry_run stays true
+install -o root -g media -m 0640 $REPO/config/tmdb.env.example /etc/mediaflow/tmdb.env    # placeholder contents; real tokens are a John-supplied input
+install -o root -g media -m 0640 $REPO/config/notify.env.example /etc/mediaflow/notify.env # placeholder contents; real tokens are a John-supplied input
+install -o root -g root -m 0644 $REPO/presets/*.toml /etc/mediaflow/presets.d/                # glob matches the five top-level presets only; presets/experimental/ is a directory and is not matched
+install -o root -g root -m 0644 $REPO/presets/experimental/1080p-best-x265-mp4.toml /etc/mediaflow/experimental/1080p-best-x265-mp4.toml
 # (9) state_dir edit — RECOMMENDED (option D), pending John's approval;
 #     a separate, explicit step. Point state_dir at the nested directory so
 #     the doctor and the service read state.db, backup/, logs/,
@@ -1043,6 +1097,86 @@ install -o root -g root -m 0644 <repo>/presets/experimental/1080p-best-x265-mp4.
 #     the validator requires only an absolute path (config.py:793-797).
 sed -i 's|^state_dir = .*|state_dir = "/var/lib/mediaflow/state"|' /etc/mediaflow/config.toml
 ```
+
+#### Stage 2 mode verification (read-only; NOT AUTHORIZED)
+
+Immediately after step (9), verify the three setgid state directories before
+using them or running reconciliation. Do not proceed on a mismatch.
+
+```sh
+# read-only, NOT AUTHORIZED: expected owner mediaflow:media and mode 2775 for
+# all three paths; no command below changes metadata.
+stat -c '%a %U:%G %n' \
+  /var/lib/mediaflow/state \
+  /var/lib/mediaflow/state/backup \
+  /var/lib/mediaflow/state/logs
+```
+
+Expected output has mode `2775` and owner `mediaflow:media` on every line.
+`/var/lib/mediaflow` itself remains `root:root 755`; it is deliberately not in
+this list. F.2 acceptance repeats this requirement.
+
+#### Exact initial manifest JSON
+
+The initial manual manifest has the following exact structure. Replace only
+`<absolute-export-tree>` with the actual `$REPO` value; if the approved source
+pin changes, replace `revision` as well. All other values are the expected
+initial values for the nested, host-only, real (non-rehearsal) installation.
+`null` hashes are correct at this point: the state directory is not a regular
+file, and no final regular-file hash pass has occurred.
+
+```json
+{
+  "created_files": [
+    {
+      "kind": "DIR",
+      "path": "/var/lib/mediaflow/state",
+      "sha256": null
+    }
+  ],
+  "host_only": true,
+  "model": "create-only",
+  "preserved": [
+    {
+      "gid": 0,
+      "mode": "0o755",
+      "path": "/var/lib/mediaflow",
+      "uid": 0
+    },
+    {
+      "gid": 0,
+      "mode": "0o755",
+      "path": "/var/lib/mediaflow/evidence",
+      "uid": 0
+    }
+  ],
+  "principals": {
+    "media_group": "created-or-existing",
+    "mediaflow_group": "created-or-existing",
+    "mediaflow_user": "created-or-existing"
+  },
+  "repo": "<absolute-export-tree>",
+  "replaced": [],
+  "revision": "bc31c5093fb45b36e07672782d606638f07165ca",
+  "schema": 2,
+  "test_mode": false
+}
+```
+
+Field derivation from the writer (`install.sh:267-305`): schema 2, revision,
+repo, `host_only` and `test_mode` booleans, `model`, progressive
+`created_files` with null initial hashes, empty `replaced`, `preserved` with
+numeric uid/gid and `stat.S_IMODE` formatted as an octal string, and the three
+`created-or-existing` principals. The writer sorts keys and indents JSON by
+two spaces (`install.sh:183,303-304`). Its preservation loop records
+`STATE_DIR` only if it pre-exists and `$STATE_DIR/evidence` only if that
+nested path exists (`install.sh:241-256`). Under this draft's new nested state
+directory those automatic entries would not cover the observed parent and old
+evidence tree, so the two `preserved` entries above are a **deliberate manual
+addition using the same schema**, recording `/var/lib/mediaflow` and
+`/var/lib/mediaflow/evidence` from the 2026-11-26 fact sheet. They are not a
+claim that install.sh discovers them automatically. Re-check their numeric
+uid/gid/mode immediately before writing; drift stops the stage.
 
 #### Manifest ordering (what a manual run would have to reproduce)
 
@@ -1101,6 +1235,60 @@ missing append or hash is a stop, not a successful reconciliation. What
 (`tools/install_rollback.py:115-124`); its never-remove filters and its hash
 gate (`:97-107`) then apply.
 
+#### Optional batch manifest appends
+
+The default remains **append each path immediately after its write**. If John
+explicitly chooses fewer editor invocations, a batch append after Stage 2 step
+(9) is an acceptable **alternative only when its tradeoff is recorded**: create
+the initial manifest exactly as above, perform steps (3)–(9), then append every
+path created by those steps in one edit before the final hash pass and C.6
+reconciliation. Stage 3 remains a separate append/hash batch.
+
+The tradeoff is a larger rollback blind window. A failure before the batch
+append leaves the on-disk manifest with only the initial state-directory entry,
+so those newer paths are outside rollback's `created_files` scope. This mirrors
+the installer's pre-`MF_CREATED_FINAL` exposure documented in E-7
+(`install.sh:160-187,397`; `tools/install_rollback.py:115-124`). Immediate
+appends narrow that window; batching reduces editor operations but does not
+make the missing entries recoverable by C.6 after a crash. No silent switch to
+batching is permitted.
+
+#### Expected setuptools build and egg-info artifacts
+
+`pip install --no-deps /opt/mediaflow` uses `setuptools.build_meta`
+(`pyproject.toml:1-3`). Depending on the pip/setuptools version and build path,
+the source tree may contain top-level `build/`, top-level
+`mediaflow.egg-info/`, and/or `src/mediaflow.egg-info/` after the local
+package build. The `src/` layout makes the last location possible as well as
+the conventional top-level one. Their presence is **not guaranteed** and was
+not verified on john-server; the isolated build may instead leave its
+temporary products outside the source tree. They are expected only as possible
+post-build artifacts, not files in the clean `git archive` export.
+
+Inspect them explicitly after step (7), and if present append one `DIR` entry
+per actual generated directory before reconciliation:
+
+```sh
+# read-only, NOT AUTHORIZED: expected possible build products only; no claim
+# that both must exist. Any other unexpected top-level artifact stops review.
+find /opt/mediaflow -maxdepth 2 \
+  \( -name build -o -name '*.egg-info' \) \
+  -printf '%y %U:%G %m %p\n'
+# Possible outputs: /opt/mediaflow/build,
+# /opt/mediaflow/mediaflow.egg-info, and/or
+# /opt/mediaflow/src/mediaflow.egg-info. Append only directories actually found:
+# DIR:/opt/mediaflow/build
+# DIR:/opt/mediaflow/mediaflow.egg-info
+# DIR:/opt/mediaflow/src/mediaflow.egg-info
+# Their hashes remain null. Absence is not an error; presence is not
+# "undocumented drift" once reviewed and appended.
+```
+
+Do not delete or normalize these directories, and do not add wildcard manifest
+entries. The manifest records only artifacts that actually exist. Any other
+build residue requires a separate stop-and-review rather than a blanket
+"expected files" exemption.
+
 **Limitation (not repaired here):** a hand-written manifest *can* match what
 the rollback tool expects — the shape above is sufficient — but nothing
 generates or validates it. A missed or misspelled path silently shrinks the
@@ -1147,11 +1335,11 @@ choice is registered in C.6).
 # -o/-g match install_file's real form (install.sh:150-158). /etc/systemd/system
 # itself exists on any systemd host (installer: install.sh:379, skip-if-existing);
 # do not create or re-mode it.
-install -o root -g root -m 0644 <repo>/systemd/mediaflow.service      /etc/systemd/system/
-install -o root -g root -m 0644 <repo>/systemd/mediaflow-trash.service /etc/systemd/system/
-install -o root -g root -m 0644 <repo>/systemd/mediaflow-trash.timer   /etc/systemd/system/
-install -o root -g root -m 0644 <repo>/systemd/mediaflow-doctor.service /etc/systemd/system/
-install -o root -g root -m 0644 <repo>/systemd/mediaflow-doctor.timer   /etc/systemd/system/
+install -o root -g root -m 0644 $REPO/systemd/mediaflow.service      /etc/systemd/system/
+install -o root -g root -m 0644 $REPO/systemd/mediaflow-trash.service /etc/systemd/system/
+install -o root -g root -m 0644 $REPO/systemd/mediaflow-trash.timer   /etc/systemd/system/
+install -o root -g root -m 0644 $REPO/systemd/mediaflow-doctor.service /etc/systemd/system/
+install -o root -g root -m 0644 $REPO/systemd/mediaflow-doctor.timer   /etc/systemd/system/
 ```
 
 Before C.6 reconciliation, append the five unit entries to the manifest and
@@ -1302,7 +1490,9 @@ After an approved Stage 1–3 sequence, host-only acceptance requires:
    secrets 0640 `root:media`.
 5. Pre-existing `/var/lib/mediaflow` tree unchanged: parent still `root:root
    755` with exactly one added entry (`state/`), `evidence/` and its two
-   subdirectories untouched (compare with the Stage 0 fact sheet).
+   subdirectories untouched (compare with the Stage 0 fact sheet). The Stage 2
+   `stat` output confirms `state/`, `state/backup/`, and `state/logs/` are all
+   mode `2775` and owned `mediaflow:media`.
 6. Explicitly **out of acceptance**: service activation, timers, real encoder
    runs, media initialization, registry status changes, and hardware
    capability probes.
