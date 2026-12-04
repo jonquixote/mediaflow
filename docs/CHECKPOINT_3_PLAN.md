@@ -99,7 +99,7 @@ unchanged and creates `_pipeline` as `mediaflow:media 2775` through the helper.
 | Route | mediaflow | John | Jellyfin | John and `agent` / `agentwork` |
 |---|---|---|---|---|
 | **A. Install `acl`, then add only `user:mediaflow:rwx` on movies** | Gets a named-user write grant on movies and owns/writes the pipeline; no group membership or unit edit. Package installation itself is a separate host/network/package-database change with dependency and availability questions. | Remains owner of root and movies. The pipeline is still `mediaflow:media`, so the normal unprivileged preset drop needs a separate approved direct-write grant. | Root/movies/music/tv owner/group names and non-ACL mode bits are not intentionally changed, but `setfacl -m` can recalculate the ACL mask and effective group permissions; baseline ACL/mode evidence is mandatory. New staged outputs remain mediaflow:media with other-read as analyzed below. | `agentwork` retains group ownership, but effective group access depends on the preserved/restored ACL mask. Existing nested files/folders are not recursively edited. No group member is added. |
-| **B. Add mediaflow to `agentwork`** | `User=mediaflow` initializes the account's default supplementary group list at service start, so account membership is sufficient after restart. Adding `agentwork` to the unit's `SupplementaryGroups=` is a separate sufficient alternative, not a second requirement; see the `systemd.exec` citation below. | John is already a member; no change to his ownership. His pipeline hand-off still needs a separate direct-write grant. | No intended Jellyfin metadata change, but `id jellyfin` must check primary-group effects not shown by `getent group`. New staged outputs remain group `media`. | Adds mediaflow to a shared group and grants it group-write on **all** accessible `agentwork 2775` directories, including movies and music, not just movies. Existing `2755` folders offer group read/traverse, not write. This is broader than required and is not recommended. |
+| **B. Add mediaflow to `agentwork`** | `User=mediaflow` initializes the account's default supplementary group list at service start, so account membership is effective at the next approved start; an already-active service needs an approved restart. Adding `agentwork` to the unit's `SupplementaryGroups=` is a separate sufficient alternative, not a second requirement; see the `systemd.exec` citation below. | John is already a member; no change to his ownership. His pipeline hand-off still needs a separate direct-write grant. | No intended Jellyfin metadata change, but `id jellyfin` must check primary-group effects not shown by `getent group`. New staged outputs remain group `media`. | Adds mediaflow to a shared group and grants it group-write on **all** accessible `agentwork 2775` directories, including movies and music, not just movies. Existing `2755` folders offer group read/traverse, not write. This is broader than required and is not recommended. |
 | **C. `chgrp media` on movies only** | Primary `Group=media` grants publish write on movies; no package or account membership change. The pipeline is owned by the helper. | Remains user-owner of root and movies and needs no new membership for movies. His pipeline hand-off still needs a separate direct-write grant. | Movies' group changes from `agentwork` to `media`; read/traverse through other bits remains. Jellyfin is not a reported `agentwork` member, but its primary group must still be checked. New staged outputs remain group `media` and other-read. | `agentwork` loses group ownership and group-write on the movies parent; John and agent retain other-bits `r-x` there and all rights on `music`. Existing nested ownership/modes are untouched. This is one metadata change on one directory. |
 
 The group semantics are documented in
@@ -144,16 +144,17 @@ getfacl -p /srv/media/movies > <approved-acl-backup>
 sudo setfacl -m u:mediaflow:rwx /srv/media/movies
 getfacl -p /srv/media/movies
 
-# NOT AUTHORIZED: route B, account-membership alternative. Restart is required
-# if the service is already running; do not add the unit group as well.
+# NOT AUTHORIZED: route B, account-membership alternative. If the service is
+# already active, a separately approved restart at CHECKPOINT 2 is required;
+# if it is inactive, leave it stopped until the approved start. Do not add the
+# unit group as well, and do not start/restart it during media layout.
 sudo usermod -aG agentwork mediaflow
-sudo systemctl restart mediaflow.service
 
 # NOT AUTHORIZED: route B, unit-only alternative (choose INSTEAD of usermod).
-# Add agentwork to SupplementaryGroups=render video, then reload and restart.
+# Add agentwork to SupplementaryGroups=render video. daemon-reload and any
+# restart are deferred to approved CHECKPOINT 2 activation; an inactive service
+# stays stopped until then. Do not run either command during media layout.
 sudoedit /etc/systemd/system/mediaflow.service
-sudo systemctl daemon-reload
-sudo systemctl restart mediaflow.service
 
 # NOT AUTHORIZED: route C (recommended) only; movies is already mode 2775.
 # Do not recurse and do not change root, music, tv or existing nested entries.
@@ -164,8 +165,8 @@ stat -c '%U:%G %a %A %n' /srv/media/movies
 sudo -u mediaflow -g media test -w /srv/media/movies
 
 # NOT AUTHORIZED: ROUTE B UNIT-ONLY acceptance, which sudo cannot reproduce
-# because it does not inherit the unit directive. This creates a transient
-# review service with the same identity/group directive; approve it separately.
+# because it does not inherit the unit directive. DEFER to approved activation;
+# do not run this transient review service during pre-CHECKPOINT-2 media layout.
 sudo systemd-run --wait --pipe \
   -p User=mediaflow -p Group=media \
   -p SupplementaryGroups="render video agentwork" \
@@ -358,7 +359,8 @@ find /srv/media/_pipeline/convert/movies -mindepth 1 -maxdepth 1 -type d -printf
 # tv john:john 775; new pipeline and managed children mediaflow:media 2775.
 # Under route A, movies remains john:agentwork 2775 and instead has the ACL.
 # Under route B, movies remains john:agentwork 2775 and either the account or
-# unit group alternative is effective after restart. Any other value is a stop.
+# unit group alternative is effective at the next approved start. Any other
+# value is a stop.
 stat -c '%U:%G %a %A %n' /srv/media /srv/media/movies \
   /srv/media/music /srv/media/tv \
   /srv/media/_pipeline /srv/media/_pipeline/inbox \
