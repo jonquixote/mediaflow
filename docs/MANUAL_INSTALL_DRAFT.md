@@ -6,11 +6,11 @@ installation, service activation, media initialization, or host changes.**
 | Field | Value |
 |---|---|
 | Status | Draft for review; **unapproved**; no stage may be executed |
-| Starting reference | `8885dae59842b65ee2d8d3f3055a88ec42c9df40` (branch `pass-d-install-lock`; this draft is revised at its branch head — re-pin at approval time) |
+| Starting reference | `addfdd8e27bac3fe08494ab6b23204dd67c395e0` (branch `pass-d-install-lock`; this draft is revised at its branch head — re-pin at approval time) |
 | SPEC | v1.0 (see `docs/SPEC.md`; safety subset in generated `docs/INVARIANTS.md`) |
 | Installer state | `install.sh` is sandbox-only (locked); this draft does **not** unlock it |
 | Every command below | **NOT AUTHORIZED** — shown for review of intent only |
-| Reviewed base | `8885dae59842b65ee2d8d3f3055a88ec42c9df40` for this documentation revision; re-pin at approval time |
+| Reviewed base | `addfdd8e27bac3fe08494ab6b23204dd67c395e0` for this documentation revision; re-pin at approval time |
 
 ## Delegated decisions (planning choices — no stage or command approved)
 
@@ -177,7 +177,7 @@ See the ranked register in section C.3; the canonical on-hardware list is
 
 ## B. Proposed installation inventory
 
-Source revision: `8885dae59842b65ee2d8d3f3055a88ec42c9df40` (must be re-pinned
+Source revision: `addfdd8e27bac3fe08494ab6b23204dd67c395e0` (must be re-pinned
 at approval time; the installer's own rehearsal flow pins `EXPECTED_SHA` to
 the checkout head).
 
@@ -201,7 +201,7 @@ Action labels: **create** (new artifact), **preserve** (must not be modified),
 | 12 | State dir `/var/lib/mediaflow/state` (**nested** — recommended, pending approval) | mode 2775 `mediaflow:media` | create (nested; parent `root:root 755` and `evidence/` preserved untouched) | C.3 item 1 / C.7 option D. The parent gains exactly one added entry; `install.sh:243-249` never triggers (the nested dir is new). `state_dir` is a config key (`config.py:48, 436`) — the installed `config.toml` must point here (Stage 2 step 9). |
 | 13 | State subdirs `/var/lib/mediaflow/state/backup`, `/state/logs` | mode 2775 `mediaflow:media` | create (only if absent) | `install.sh:336-337`, under the nested `state_dir` per config (`config.py:261, 265`). |
 | 14 | Install manifest `/var/lib/mediaflow/state/install-manifest.json` | written by the installing run | create | Schema 2 (`install.sh:267-306`); path = `STATE_DIR/install-manifest.json` (`install.sh:36`). Must exist after any approved install run; never removed by rollback (protected by path via `/var/lib/mediaflow` and by name). |
-| 15 | Media root `/srv/media`, existing `movies/`, `music/`, `tv/`, and the new pipeline tree | Recommended: preserve root/music/tv; `_pipeline` `mediaflow:media 2775`; `chgrp media` on `movies/` only (ACL package + movies ACL is the alternative) | **out of scope for host-only**; separately approved pre-activation layout, then CHECKPOINT 3 processing | The installer's own media block creates `/srv/media`, `movies/`, and `_pipeline/convert/movies/<5 preset dirs>` (`install.sh:371-375`); the documented gated initializer `tools/media_init.py` creates a **fuller** set — `_pipeline`, `_pipeline/inbox`, `_pipeline/convert`, `_pipeline/convert/movies/<5 presets>`, `_pipeline/work`, `_pipeline/review`, `_pipeline/failed`, `_pipeline/trash`, all mode 2775 (`tools/media_init.py:12-26`). It refuses resolved `/srv/media` without `MEDIAFLOW_MEDIA_INIT_APPROVED=1` (`:51-53`), refuses symlink components still visible after that resolution (`:29-39, 61-63, 76-77`), and **fails closed without `MEDIAFLOW_MEDIA_INIT_UID`/`_GID` under `--apply`** (`:65-71`). Supplied-root symlinks can be dereferenced before those checks, so an external physical-path precheck is required. The helper omits `movies/` and always creates five preset folders; the pre-activation layout and subsequent two-folder conversion scope are defined, but not approved, in `docs/CHECKPOINT_3_PLAN.md`. John now reports root `john:jellyfin 755`, movies/music `john:agentwork 2775`, tv `john:john 775`, no `_pipeline`, one ext4 root with `333G` free, `agentwork` GID 1002 with members john/agent, mostly `agent:agentwork 2755` movie folders, one `root:jellyfin` folder, one root-owned `0644` loose file, no ACL package, and `fs.protected_hardlinks=1`. The recommended route is one non-recursive `chgrp media` on movies; the ACL alternative requires a separately approved package install, and adding mediaflow to agentwork also requires a unit SupplementaryGroups change and exposes music. All are John-reported planning facts requiring read-only reconfirmation. |
+| 15 | Media root `/srv/media`, existing `movies/`, `music/`, `tv/`, and the new pipeline tree | Recommended: preserve root/music/tv; `_pipeline` `mediaflow:media 2775`; `chgrp media` on `movies/` only (ACL package + movies ACL is the alternative) | **out of scope for host-only**; separately approved pre-activation layout, then CHECKPOINT 3 processing | The installer's own media block creates `/srv/media`, `movies/`, and `_pipeline/convert/movies/<5 preset dirs>` (`install.sh:371-375`); the documented gated initializer `tools/media_init.py` creates a **fuller** set — `_pipeline`, `_pipeline/inbox`, `_pipeline/convert`, `_pipeline/convert/movies/<5 presets>`, `_pipeline/work`, `_pipeline/review`, `_pipeline/failed`, `_pipeline/trash`, all mode 2775 (`tools/media_init.py:12-26`). It refuses resolved `/srv/media` without `MEDIAFLOW_MEDIA_INIT_APPROVED=1` (`:51-53`), refuses symlink components still visible after that resolution (`:29-39, 61-63, 76-77`), and **fails closed without `MEDIAFLOW_MEDIA_INIT_UID`/`_GID` under `--apply`** (`:65-71`). Supplied-root symlinks can be dereferenced before those checks, so an external physical-path precheck is required. The helper omits `movies/` and always creates five preset folders; the pre-activation layout and subsequent two-folder conversion scope are defined, but not approved, in `docs/CHECKPOINT_3_PLAN.md`. John now reports root `john:jellyfin 755`, movies/music `john:agentwork 2775`, tv `john:john 775`, no `_pipeline`, one ext4 root with `333G` free, `agentwork` GID 1002 with members john/agent, mostly `agent:agentwork 2755` movie folders, one `root:jellyfin` folder, one root-owned `0644` loose file, no ACL package, and `fs.protected_hardlinks=1`. The recommended route is one non-recursive `chgrp media` on movies; the ACL alternative requires a separately approved package install, and adding mediaflow to agentwork (or using the unit-only SupplementaryGroups alternative) exposes music and requires restart. All are John-reported planning facts requiring read-only reconfirmation. |
 | 16 | Docs `/usr/share/doc/mediaflow` | mode 0755 `root:root`, contents of repo `docs/` | create (only if absent) | `install.sh:346-347`. Observed absent (fact sheet, section D) — no conflict. |
 | 17 | systemd units (5 files) | `systemd/mediaflow*.service|timer` → `/etc/systemd/system/`, mode 0644 | create (only if absent) | `install.sh:379-388`. Observed absent, and all five units report `LoadState=not-found` (fact sheet) — no conflict, and the service-state gate would pass on this input. A masked unit (symlink to `/dev/null`) would still block the install at the gate (see C.2). |
 | 18 | Runtime dir `/run/mediaflow` | mode 2775, `mediaflow:media` | create by systemd, not by the install | `User=mediaflow`, `Group=media`, `RuntimeDirectory=mediaflow`, `RuntimeDirectoryMode=2775` (`systemd/mediaflow.service:10-12,20-22`). Observed absent (fact sheet, section D). Whether `doctor` works pre-activation without it remains unresolved (verify at F.2). |
@@ -958,17 +958,25 @@ is readable there by the builder's `agent` user. The `agent` account John now
 reports on john-server is a different execution context and is not evidence
 that John, that host `agent`, or mediaflow can read the builder's checkout.
 Stage 0B therefore requires a **separate trusted checkout on john-server**
-readable by John, who runs the archive step. The extracted export is created by
-John and is readable by John and by root for the later install commands;
-mediaflow does not need to read the trusted checkout or export.
+readable by John, who runs the archive step. It should be **John-owned** so
+current Git does not reject it as dubious ownership; if it is owned by another
+user, a reviewed `safe.directory` arrangement must be explicitly approved
+before any Git command, rather than modifying global config silently. The
+subsequent unqualified `git`, archive, extraction and verification commands all
+run as **John**, not as root, mediaflow or the host `agent`. The extracted
+export is created by John and is readable by John and by root for the later
+install commands; mediaflow does not need to read the trusted checkout or
+export.
 
 ```sh
 # proposed, NOT AUTHORIZED: identify the trusted checkout and exact commit.
 TRUSTED_CHECKOUT=<trusted-checkout-on-john-server>
-# Verify the on-server path and that John can actually resolve its HEAD.
+# Verify John owns it (or that the separately approved safe.directory entry
+# exists), and that John can actually resolve HEAD without a dubious-ownership
+# error. All unqualified commands below also run as John.
 stat -c '%U:%G %a %A %n' "$TRUSTED_CHECKOUT"
 sudo -u john git -C "$TRUSTED_CHECKOUT" rev-parse HEAD
-PINNED_SHA=8885dae59842b65ee2d8d3f3055a88ec42c9df40
+PINNED_SHA=addfdd8e27bac3fe08494ab6b23204dd67c395e0
 # This must print exactly the same 40-hex commit before archive creation.
 git -C "$TRUSTED_CHECKOUT" rev-parse HEAD
 test "$(git -C "$TRUSTED_CHECKOUT" rev-parse HEAD)" = "$PINNED_SHA"
@@ -1170,7 +1178,7 @@ file, and no final regular-file hash pass has occurred.
   },
   "repo": "<absolute-export-tree>",
   "replaced": [],
-  "revision": "8885dae59842b65ee2d8d3f3055a88ec42c9df40",
+  "revision": "addfdd8e27bac3fe08494ab6b23204dd67c395e0",
   "schema": 2,
   "test_mode": false
 }
