@@ -52,19 +52,23 @@ approval to do so.
 
 ### 2.1 John-reported observations and the actual access problem
 
-For this revision John reports the following host facts. They are evidence
-supplied for planning, **not builder-verified observations**, and must be
-rechecked read-only before approval:
+John supplied these host facts on **2026-12-04**. They are evidence for
+planning, **not builder-verified observations**, and must be rechecked
+read-only before approval:
 
 | Path/fact | Reported state |
 |---|---|
+| `agentwork` group | GID `1002`; members `john` and `agent`; `agent` is an account on john-server |
 | `/srv/media` | `john:jellyfin 0755` |
 | `/srv/media/movies` | `john:agentwork 2775` |
+| Existing movie folders | Mostly `agent:agentwork 2755` (not group-writable); one is `root:jellyfin` with its mode not reported |
+| One loose file | `Clayface...mp4`, `root:agentwork 0644` |
 | `/srv/media/music` | `john:agentwork 2775` |
 | `/srv/media/tv` | `john:john 0775` |
 | `/srv/media/_pipeline` | Absent |
-| Filesystem | One ext4 root filesystem, with the media paths on it |
-| Free space | `333G` free (reported in the units John supplied; not converted or assumed to mean GiB) |
+| ACL tooling | `getfacl` is not installed; package `acl` is absent |
+| Kernel setting | `fs.protected_hardlinks = 1` |
+| Filesystem/free space | One ext4 root filesystem; `333G` free in the units John supplied |
 
 The main unit runs `User=mediaflow`, `Group=media`, with
 `ReadWritePaths=/srv/media /var/lib/mediaflow /run/mediaflow`
@@ -75,96 +79,153 @@ Two distinct write problems follow from the reported metadata:
 1. Root `john:jellyfin 0755` gives mediaflow no create permission for the new
    `_pipeline/`.
 2. Existing `movies/` is `john:agentwork 2775`. Mediaflow is not reported to be
-   in `agentwork`, so its other-bits `r-x` access does not permit publishing
-   into `movies/`. The delegated choice adds mediaflow to no supplementary
-   group, while `Group=media` sets only the unit process's primary group
+   in `agentwork`, so other-bits `r-x` does not permit publishing into
+   `movies/`. The delegated choice adds mediaflow to no supplementary group,
+   while `Group=media` sets only the unit process's primary group
    (`systemd/mediaflow.service:10-12`).
 
-Because `movies/` and `music/` already exist with setgid group `agentwork`, the
-old proposal to create `movies/` as `mediaflow:media` is obsolete. Existing
-`movies/`, `music/`, and `tv/` are preserved inputs; no recursive ownership or
-mode change is proposed.
+The existing nested folders being mostly `2755` means their group has
+read/traverse but not write; the loose `0644` file is readable by mediaflow
+through other bits. The `root:jellyfin` folder's unreported mode prevents an
+access conclusion. None of these existing files or folders is recursively
+re-owned or re-moded by this plan.
 
-### 2.2 Current broad option versus the minimal option
+### 2.2 Compare the three permission routes
 
 All changes below are **proposed, NOT AUTHORIZED**, non-recursive, and subject
-to fresh metadata, ACL, mount and content checks.
+to fresh metadata, mount and content checks. Each leaves root, music and tv
+unchanged and creates `_pipeline` as `mediaflow:media 2775` through the helper.
 
-| Option | mediaflow | John | Jellyfin | `agentwork` group |
+| Route | mediaflow | John | Jellyfin | John and `agent` / `agentwork` |
 |---|---|---|---|---|
-| **A. Broader group conversion: root and movies become `john:media 2775`; `_pipeline` is `mediaflow:media 2775`; John joins `media`** | Primary group `media` grants create/write on root and movies. The helper creates the pipeline. | Remains user-owner of root and movies and gains group-write on the new pipeline. The new supplementary membership takes effect only in new login sessions. | Root's group changes away from `jellyfin`; movies' group changes away from `agentwork`. Read/traverse through other bits remains, but any write authority Jellyfin had through those groups is lost on movies. `music` and `tv` metadata are untouched. | Loses group ownership and group-write on `movies/`; retains both on `music/`. Existing nested files are not recursively changed. New mediaflow-staged movie folders remain group `media`. |
-| **B. Minimal: leave root, movies, music and tv ownership/modes unchanged; create only `_pipeline` as `mediaflow:media 2775` through `media_init.py`; add one user ACL `mediaflow:rwx` on movies only** | Gets ownership/group-write on the new pipeline and an ACL user grant on movies. No supplementary membership or unit change is needed. | Remains owner of root and movies, with no new group membership. However, the new pipeline is `mediaflow:media`, so John cannot use the normal unprivileged preset-folder drop without a **separate** approved ACL/membership or privileged hand-off. | Root remains `john:jellyfin`; movies and music remain `john:agentwork`; tv remains `john:john`. The ACL adds mediaflow without removing any existing entry. New published folders are staged under `_pipeline/work` and renamed, so they remain mediaflow-owned/group `media` rather than inheriting `agentwork` from movies (`src/mediaflow/engine.py:2150-2197`); normal unit `UMask=0002` applies (`systemd/mediaflow.service:20-23`). | Retains group ownership and group-write on existing movies and music. New mediaflow-staged outputs remain group `media`, so agentwork does not gain ownership of them. No existing group is removed or re-owned. |
-
-Option A is broader than necessary and changes two existing group owners.
-Option B changes no existing owner or mode and adds one named-user ACL, but it
-does not by itself solve John's write access to the new pipeline. For the
-first sacrificial file, John must explicitly approve either a privileged
-hand-off or a separate pipeline-access grant; that is not silently included in
-option B.
+| **A. Install `acl`, then add only `user:mediaflow:rwx` on movies** | Gets a named-user write grant on movies and owns/writes the pipeline; no group membership or unit edit. Package installation itself is a separate host/network/package-database change with dependency and availability questions. | Remains owner of root and movies. The pipeline is still `mediaflow:media`, so the normal unprivileged preset drop needs a separate approved access grant or privileged hand-off. | Root/movies/music/tv owners, groups and modes are preserved; no existing ACL is intentionally removed. New staged outputs remain mediaflow:media with other-read as analyzed below. | `agentwork` retains group ownership/write on movies and music. Existing nested files/folders are unchanged. No group member is added. |
+| **B. Add mediaflow to `agentwork`** | Account membership alone is insufficient: the unit currently supplies only `render video`, so `agentwork` must also be added to `SupplementaryGroups=` for the main service (`systemd/mediaflow.service:10-12`). Both changes are required. | John is already a member; no change to his ownership. His pipeline hand-off still needs a separate grant/procedure. | No intended Jellyfin metadata change, but `id jellyfin` must check primary-group effects not shown by `getent group`. New staged outputs remain group `media`. | Adds mediaflow to a shared group and grants it group-write on **all** accessible `agentwork 2775` directories, including movies and music, not just movies. Existing `2755` folders offer group read/traverse, not write. This is broader than required and is not recommended. |
+| **C. `chgrp media` on movies only** | Primary `Group=media` grants publish write on movies; no package or account membership change. The pipeline is owned by the helper. | Remains user-owner of root and movies and needs no new membership for movies. His pipeline hand-off still needs a separate grant/procedure. | Movies' group changes from `agentwork` to `media`; read/traverse through other bits remains. Jellyfin is not a reported `agentwork` member, but its primary group must still be checked. New staged outputs remain group `media` and other-read. | `agentwork` loses group ownership and group-write on the movies parent; John and agent retain other-bits `r-x` there and all rights on `music`. Existing nested ownership/modes are untouched. This is one metadata change on one directory. |
 
 **Recommendation — pending John's explicit PRE-ACTIVATION MEDIA-LAYOUT
-approval before CHECKPOINT 2: option B, the minimal change.** It preserves the
-reported `jellyfin` and `agentwork` relationships and confines the new
-publishing grant to mediaflow on movies only. Choose option A instead only if
-John deliberately accepts the root/movies group conversions and the new John
-`media` membership. Neither choice approves live conversion; CHECKPOINT 3 is
-still separate.
+approval before CHECKPOINT 2: route C, `chgrp media` on movies only.** With the
+ACL package absent, this avoids a package/network change and avoids route B's
+unnecessary group-write exposure on music. It deliberately trades one movies
+group-owner change for the smallest service-only grant. Choose route A instead
+only if preserving movies' `agentwork` owner is more important and John
+separately approves installing the ACL package. Route B is not recommended.
 
-Illustrative read-only checks, then the two alternatives (not a sequence to
-execute):
+The earlier broader root conversion and John `media` membership are not needed
+for this publishing route. Root stays `john:jellyfin 0755`; the helper run by
+root creates `_pipeline`. John still needs a separately approved hand-off into
+the `mediaflow:media` preset folders.
 
 ```sh
-# NOT AUTHORIZED: reconfirm every supplied fact and current ACL before choosing.
+# NOT AUTHORIZED: reconfirm facts, memberships, nested metadata and package state.
 stat -c '%U:%G %a %A %n' /srv/media /srv/media/movies /srv/media/music /srv/media/tv
-getfacl -p /srv/media /srv/media/movies
-findmnt -T /srv/media -o TARGET,SOURCE,FSTYPE,OPTIONS,AVAIL
-df -B1 /srv/media
-[ ! -e /srv/media/_pipeline ] && echo 'absent: /srv/media/_pipeline'
+find /srv/media/movies -xdev -maxdepth 2 -printf '%y %U:%G %m %P\n' | sort
 id mediaflow
 id john
 id jellyfin
 getent group media agentwork jellyfin
+command -v getfacl setfacl || true
+apt-cache policy acl
+sysctl fs.protected_hardlinks
 
-# NOT AUTHORIZED: option A only; non-recursive metadata changes to root/movies.
-sudo chown john:media /srv/media /srv/media/movies
-sudo chmod 2775 /srv/media /srv/media/movies
-sudo usermod -aG media john
-
-# NOT AUTHORIZED: option B (recommended) only; add one named-user ACL to
-# movies. This is not recursive and does not alter owner/group/mode bits.
+# NOT AUTHORIZED: route A only; inspect package availability/simulate first,
+# then install only with separate package/network approval.
+apt-get -s install acl
+sudo apt-get install acl
 sudo setfacl -m u:mediaflow:rwx /srv/media/movies
-
-# NOT AUTHORIZED: verify option B's ACL and effective access without creating
-# a file. `test -w` does not itself write.
 getfacl -p /srv/media/movies
+
+# NOT AUTHORIZED: route B only; both steps are required. The unit edit adds
+# agentwork to SupplementaryGroups=render video in mediaflow.service.
+sudo usermod -aG agentwork mediaflow
+sudoedit /etc/systemd/system/mediaflow.service
+
+# NOT AUTHORIZED: route C (recommended) only; movies is already mode 2775.
+# Do not recurse and do not change root, music, tv or existing nested entries.
+sudo chgrp media /srv/media/movies
+
+# NOT AUTHORIZED: verify the selected route's effective access without writing.
+stat -c '%U:%G %a %A %n' /srv/media/movies
 sudo -u mediaflow -g media test -w /srv/media/movies
 ```
 
-If option B is reversed, remove only the exact ACL entry added by the approved
-step (`setfacl -x u:mediaflow /srv/media/movies`, also **NOT AUTHORIZED**) and
-only after reviewing the pre-change ACL so an existing entry is not removed by
-mistake. Stop the service and any active job before changing access.
+Route A reversal removes only the exact ACL added after the pre-change ACL was
+recorded (`setfacl -x u:mediaflow /srv/media/movies`, **NOT AUTHORIZED**); route
+C reversal restores `agentwork` with `chgrp agentwork /srv/media/movies`
+(**NOT AUTHORIZED**). Stop the service and active jobs before either reversal.
 
-### 2.3 Read-only checks still required
+### 2.3 Do the unit and publish code give new outputs other-read?
 
-The new observations reduce uncertainty but do not eliminate these checks:
+The code supports other-read for newly produced outputs:
 
-- current metadata drift, all existing ACL entries and the effective ACL mask;
-- `mediaflow`, John, Jellyfin and `agentwork` actual user/group memberships,
-  and which account Jellyfin uses for library access;
-- `st_dev` for movies and every pipeline path after creation. "One ext4 root"
-  is a useful report but HW-030 is accepted only through the actual same-device
-  check (`src/mediaflow/safety.py:292-306`; `src/mediaflow/doctor.py:971-977`);
-- mount options, symlink components, nested existing content, and whether every
-  existing movie/sidecar remains readable by the intended Jellyfin process;
-- current free space in bytes and the actual source/sidecar envelope. `333G`
-  free does not prove HW-044's near-threshold behavior, which still requires
-  its separate drill (`docs/hardware_checks.toml:736-751`);
-- effective mediaflow write access to movies and John's chosen hand-off access
-  to the two preset folders, verified without creating a probe file;
-- post-publish Jellyfin readability and Direct Play on the sacrificial output.
-  Existing ownership preservation is not evidence that a new mediaflow-owned
-  output is readable by every client.
+- The main unit sets `UMask=0002` and `Group=media`
+  (`systemd/mediaflow.service:10-12,20-23`). The publish folder is created under
+  the setgid `mediaflow:media 2775` work tree (`tools/media_init.py:26,73-88`)
+  with `folder.mkdir()` and no restrictive mode
+  (`src/mediaflow/engine.py:2161-2187`). Its normal resulting
+  mode is therefore `2775`, with other read/traverse. Rename into movies does
+  not rewrite that mode (`src/mediaflow/engine.py:2196-2197`;
+  `src/mediaflow/safety.py:231-275`).
+- ffmpeg is started through `subprocess.Popen` without a umask override
+  (`src/mediaflow/supervision.py:633-650`; call at
+  `src/mediaflow/ffmpeg.py:967-977`), so it inherits the unit's `0002`. For an
+  ordinary output created with mode `0666`, the result is `0644` (other-read).
+- Hidden markers/manifests use `atomic_write_json`; its underlying
+  `atomic_write_bytes` requests mode `0664`, which remains `0664` under this
+  umask (`src/mediaflow/safety.py:60-84`). Text sidecars use
+  `shutil.copyfile` (`src/mediaflow/engine.py:2219-2228`), whose newly created
+  destination is normally `0666` before umask, yielding `0644`.
+- No publish-path chmod was found that removes other-read. The final rename
+  preserves the staged owner/group/mode; it does not inherit a new group from
+  movies (`src/mediaflow/engine.py:2150-2197`).
+
+This is a code/unit analysis, not an on-box mode measurement. Actual ffmpeg
+output and marker/sidecar modes must still be checked with read-only `stat`
+after the sacrificial publish. Existing nested outputs are not normalized:
+`2755` folders and the loose `0644` file already have other-read, while the
+`root:jellyfin` folder needs its mode checked before claiming Jellyfin access.
+
+### 2.4 `fs.protected_hardlinks=1`: no hard-link path was found
+
+No `os.link`, `os.linkat`, or `linkat()` call was found in `src/` for publish,
+retire or restore:
+
+- Publish moves the verified output into the staged folder with `os.rename`,
+  then publishes that folder with one no-replace rename; it explicitly says no
+  output hard link or byte copy is used (`src/mediaflow/engine.py:2150-2197`;
+  `src/mediaflow/safety.py:231-275`). Only text sidecars are copied or
+  converted (`src/mediaflow/engine.py:2219-2240`).
+- Retire moves the original and remaining sidecars with `FileSafety.rename`
+  (`src/mediaflow/engine.py:2299-2324`; `src/mediaflow/safety.py:203-229`).
+- Restore renames the published folder into trash and the original's children
+  back into inbox (`src/mediaflow/engine.py:3146-3205`).
+
+Therefore protected-hardlinks policy does not block these operations: no path
+tries to hard-link a root-owned, agent-owned, or other non-mediaflow-owned
+file. It also does not change the directory-write requirements for rename.
+The loose root-owned `0644` file is readable and is renamed through directory
+permissions, not linked. The sidecar copies create new mediaflow-owned files
+rather than linking the originals. This is a static code conclusion, not a
+claim about third-party tools or unreviewed future helpers.
+
+### 2.5 Read-only checks still required
+
+- Current metadata drift, the `root:jellyfin` folder's actual mode, and every
+  existing movie/sidecar's effective readability by the intended Jellyfin user.
+- `id jellyfin`, `id mediaflow`, `id john`, and `getent group agentwork`:
+  supplementary membership lists do not establish every user's primary group.
+- Current ACL entries and mask if route A is chosen; `apt-cache policy acl`
+  output and the simulated package transaction before any ACL installation.
+- Matching `st_dev` for movies and every required pipeline path after creation
+  (`src/mediaflow/safety.py:292-306`; `src/mediaflow/doctor.py:971-977`), plus
+  mount options and symlink components.
+- Current free space in bytes and the actual source/sidecar envelope. `333G`
+  free does not prove HW-044's near-threshold behavior
+  (`docs/hardware_checks.toml:736-751`).
+- Effective mediaflow write access to movies and John's separately approved
+  hand-off access to both preset folders, tested without creating a probe file.
+- Post-publish `stat` on the actual folder, video, marker and sidecars, then
+  Jellyfin readability and Direct Play. Code-derived other-read is not a
+  substitute for this evidence.
 
 ## 3. Pre-activation media initialization through `tools/media_init.py`
 
@@ -197,8 +258,8 @@ list creates **all five** normal preset folders (`tools/media_init.py:11-25,
 1. `/srv/media/movies` is **not** in the helper's list, but daemon startup
    requires it (`src/mediaflow/engine.py:257-267`). John now reports that it
    already exists as `john:agentwork 2775`, so the former separate creation
-   step is removed: verify and preserve it instead. Option B adds only its ACL;
-   option A changes only its non-recursive metadata as shown in section 2.
+   step is removed: verify it instead. Recommended route C changes only its
+   group to `media`; route A instead preserves that metadata and adds the ACL.
 2. The helper has no remux-only selection option. To reach the two-folder gate,
    the proposed scope must subsequently disable the three encode presets and
    remove only their three verified-empty folders. Until then, the exact
@@ -228,9 +289,9 @@ sudo env MEDIAFLOW_MEDIA_INIT_APPROVED=1 \
   /opt/mediaflow/venv/bin/python /opt/mediaflow/tools/media_init.py \
   --root /srv/media
 
-# NOT AUTHORIZED: movies already exists; do NOT create, chown or chmod it
-# here. Under option B its owner/group/mode remain john:agentwork 2775 and
-# section 2's named-user ACL is the only movies metadata addition.
+# NOT AUTHORIZED: movies already exists; do NOT create or chmod it here.
+# Under recommended route C, section 2's non-recursive `chgrp media` is the
+# only movies metadata change; under route A only the ACL is added instead.
 
 # NOT AUTHORIZED: apply the reviewed helper plan.
 sudo env MEDIAFLOW_MEDIA_INIT_APPROVED=1 \
@@ -264,11 +325,12 @@ find /srv/media/_pipeline/convert/movies -mindepth 1 -maxdepth 1 -type d -printf
 # Expected only: keep-remux-mp4 and keep-remux-mkv.
 
 # NOT AUTHORIZED: verify every required path, including every pre-existing one.
-# Under recommended option B the expected values are:
-# root john:jellyfin 755; movies/music john:agentwork 2775; tv john:john 775;
-# new pipeline and managed children mediaflow:media 2775.
-# Under option A, root and movies instead become john:media 2775; music and tv
-# remain unchanged. Any other value is a stop, not a silent normalization.
+# Under recommended route C the expected values are:
+# root john:jellyfin 755; movies john:media 2775; music john:agentwork 2775;
+# tv john:john 775; new pipeline and managed children mediaflow:media 2775.
+# Under route A, movies remains john:agentwork 2775 and instead has the ACL.
+# Under route B, movies remains john:agentwork 2775 and both the account and
+# unit group changes are required. Any other value is a stop.
 stat -c '%U:%G %a %A %n' /srv/media /srv/media/movies \
   /srv/media/music /srv/media/tv \
   /srv/media/_pipeline /srv/media/_pipeline/inbox \
@@ -277,10 +339,10 @@ stat -c '%U:%G %a %A %n' /srv/media /srv/media/movies \
   /srv/media/_pipeline/failed /srv/media/_pipeline/trash \
   /srv/media/_pipeline/convert/movies/keep-remux-mp4 \
   /srv/media/_pipeline/convert/movies/keep-remux-mkv
-# Option B must also show user:mediaflow:rwx in the movies ACL, with an
-# effective mask that does not remove that access. No default ACL is required.
-# Movies' existing setgid agentwork bit is preserved for entries created there;
-# mediaflow's staged outputs originate under work/ and remain group media.
+# ROUTE A ONLY: show user:mediaflow:rwx in the movies ACL, with an effective
+# mask that does not remove that access. Route C skips this command because
+# getfacl is absent and needs no ACL; it instead verifies movies group media.
+# All routes: staged outputs originate under work/ and remain group media.
 getfacl -p /srv/media/movies
 sudo -u mediaflow -g media test -w /srv/media/movies
 # NOT AUTHORIZED: record decimal and hex device IDs for movies and every
@@ -294,7 +356,7 @@ stat -c '%d %D %n' /srv/media/movies \
   /srv/media/_pipeline/convert/movies/keep-remux-mkv
 # NOT AUTHORIZED: after John's separately approved hand-off grant/procedure,
 # verify his effective access to BOTH trigger folders without writing a probe.
-# Option B alone does not supply this access; failure here is a stop.
+# No route supplies John's pipeline access by itself; failure here is a stop.
 sudo -u john test -w /srv/media/_pipeline/convert/movies/keep-remux-mp4
 sudo -u john test -w /srv/media/_pipeline/convert/movies/keep-remux-mkv
 # The helper skips existing dirs without normalization, so any different
@@ -647,6 +709,16 @@ Do not manually move or delete anything in `movies/`; the runbook requires the
 restore/REVIEW paths so DB and marker state stay coherent
 (`docs/RUNBOOK.md:150-173`).
 
+```sh
+# NOT AUTHORIZED: verify the code-derived other-read expectation on the actual
+# sacrificial publish. Expected: folder 2775; video/marker/sidecars 0644.
+find /srv/media/movies/<Title-Year> -maxdepth 1 \
+  -exec stat -c '%a %U:%G %A %n' '{}' +
+```
+
+Any restrictive mode is a stop for evidence review, not something to chmod
+silently. Then verify Jellyfin readability and Direct Play as required above.
+
 For the approved HW-041 reversal drill:
 
 ```sh
@@ -696,14 +768,14 @@ SIZE-2 occurs only after an encode (`docs/SPEC.md:130-136`;
 
 | Decision/evidence | Required entry | Recorded value |
 |---|---|---|
-| Permission option | Minimal B recommended, or broader A explicitly chosen; root/movies/music/tv metadata, ACL mask, mount/device review, and John's separate pipeline hand-off decision referenced | |
-| Initializer | Dry-run output, numeric UID/GID, apply output; under B root remains `john:jellyfin 755`, movies/music remain `john:agentwork 2775`, tv remains `john:john 775`, movies has effective `user:mediaflow:rwx`, and pipeline children are `mediaflow:media 2775`; under A only root/movies become `john:media 2775`; no other pre-existing metadata silently normalized; full pipeline/library inventory, matching device IDs, byte-level free space, and John's effective access to both preset folders accepted | |
+| Permission option | Route C (`chgrp media` on movies) recommended, route A (ACL package + movies ACL) alternative, or route B explicitly rejected/accepted with its unit change; root/movies/music/tv metadata, group membership, package simulation, mount/device review, and John's separate pipeline hand-off decision referenced | |
+| Initializer | Dry-run output, numeric UID/GID, apply output; under C root remains `john:jellyfin 755`, movies becomes `john:media 2775`, music remains `john:agentwork 2775`, tv remains `john:john 775`, and pipeline children are `mediaflow:media 2775`; under A movies instead remains `john:agentwork 2775` with effective `user:mediaflow:rwx`; no other pre-existing metadata silently normalized; full pipeline/library inventory, matching device IDs, byte-level free space, and John's effective access to both preset folders accepted | |
 | Two-folder proof | Exactly two remux folders; three encode presets disabled; only reviewed remux PLANNED job(s), no encode/later-state job | |
 | Bootstrap resolution | Separate design/approval and evidence that no global hold blocks the remux | |
 | Waiver | John's explicit approval, date, revision, expiry | |
 | Dry-run plan | Full plan reviewed; action/container/streams/name/sidecars accepted | |
 | Required HW items | Evidence reference for every Required row; no self-marked verification | |
 | Stop/recovery | HW-034 and HW-042 actual outcomes | |
-| Publish/client | Hash/manifest, one Jellyfin entry, Direct Play and `hvc1` where applicable | |
+| Publish/client | Hash/manifest, actual folder/video/marker/sidecar modes (2775/0644 expected), one Jellyfin entry, Direct Play and `hvc1` where applicable | |
 | Restore/re-drop | Original restored, fresh job ID, RESTORED history retained | |
 | Exit from waiver | `dry_run=true` restored; encode presets still disabled; timers off | |
