@@ -411,7 +411,7 @@ option was approved):
 
 ```sh
 # read-only, NOT AUTHORIZED: compare manifest created_files to disk
-sudo python3 -c 'import json, hashlib, os
+python3 -c 'import json, hashlib, os
 m = json.load(open("/var/lib/mediaflow/state/install-manifest.json"))
 bad = 0
 for it in m.get("created_files", []):
@@ -1119,7 +1119,7 @@ sudo stat -c '%a %U:%G %n' /var/lib/mediaflow/state
 #     stops the stage. No generator/helper is supplied.
 sudo install -o root -g root -m 0644 /dev/null /var/lib/mediaflow/state/install-manifest.json
 sudoedit /var/lib/mediaflow/state/install-manifest.json
-sudo python3 -m json.tool /var/lib/mediaflow/state/install-manifest.json >/dev/null
+python3 -m json.tool /var/lib/mediaflow/state/install-manifest.json >/dev/null
 # (3) configuration directories (install.sh:333-335) — only if absent
 sudo install -d -o root -g media -m 0750 /etc/mediaflow
 sudo install -d -o root -g media -m 0750 /etc/mediaflow/presets.d /etc/mediaflow/experimental
@@ -1164,10 +1164,11 @@ primary `media` group can traverse it, but John is not assumed to be in that
 group, so John needs `sudo` to read the config, presets and secret files
 (**NOT AUTHORIZED**). This does not change the delegated rule that mediaflow
 has no supplementary memberships; it is an operator-access consequence, not a
-reason to add John to `media` silently. The same traversal restriction applies
-to `mediaflow:media 2775` state directories, so the manifest JSON, C.6
-`find`/Python checks and applicable `sha256sum` commands below are explicitly
-run with `sudo` as well.
+reason to add John to `media` silently. By contrast, the
+`mediaflow:media 2775` state directories give others read/traverse permission
+and the manifest is `0644`, so John can read it without sudo. The C.6 `find`
+sweep and applicable `sha256sum` commands still need sudo for `/etc/mediaflow`
+and its descendants; the manifest JSON check itself does not.
 
 #### Stage 2 mode verification (read-only; NOT AUTHORIZED)
 
@@ -1446,7 +1447,7 @@ sudo sha256sum /etc/systemd/system/mediaflow.service \
 # Edit these hashes (and every other recorded regular file's final hash) into
 # the manifest, then validate the JSON. Tree/directory entries keep null hashes.
 sudoedit /var/lib/mediaflow/state/install-manifest.json
-sudo python3 -m json.tool /var/lib/mediaflow/state/install-manifest.json >/dev/null
+python3 -m json.tool /var/lib/mediaflow/state/install-manifest.json >/dev/null
 ```
 
 Units are copied but **not** enabled, started, or daemon-reloaded here. They
