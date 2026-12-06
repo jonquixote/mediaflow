@@ -15,6 +15,7 @@ from typing import Any, Mapping
 from .config import Config, ConfigError, load_config, load_secrets
 from .daemon import AlreadyRunning, Daemon, daemon_lock
 from .db import DatabaseError, Store
+from .capabilities import PERSIST_REFUSED_EXIT, persist_capabilities
 from .doctor import format_doctor, run_doctor
 from .engine import CommandError, Engine, EngineError, RestorePurged, ReviewError
 from .state import REVIEW_HINTS, is_review, is_terminal
@@ -455,6 +456,24 @@ def cmd_doctor(args) -> int:
     return report.exit_code
 
 
+def cmd_capabilities(args) -> int:
+    cfg, secrets, presets = _load(args)
+    backends = tuple(
+        part.strip() for part in str(getattr(args, "backends", "qsv,vaapi")).split(",")
+        if part.strip()
+    )
+    if any(backend == "software" for backend in backends):
+        print("error: software capability probing is not supported; use qsv,vaapi",
+              file=sys.stderr)
+        return PERSIST_REFUSED_EXIT
+    report = persist_capabilities(cfg, backends=backends)
+    if args.json:
+        print(_json(report.as_dict()))
+    else:
+        print(format_doctor(report, short=args.short))
+    return report.exit_code
+
+
 def cmd_calibrate(args) -> int:
     cfg, secrets, presets = _load(args)
     from .calibrate import calibrate, format_calibration
@@ -593,6 +612,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--accept-backends", choices=["none", "qsv-required", "vaapi-required", "either"],
                    default="none", help="backend acceptance policy; separate from probing")
     s.set_defaults(func=cmd_doctor)
+    capabilities_parser = sub.add_parser("capabilities", parents=[common])
+    capability_sub = capabilities_parser.add_subparsers(dest="capability_command", required=True)
+    persist_parser = capability_sub.add_parser("persist", parents=[common])
+    persist_parser.add_argument(
+        "--backends", default="qsv,vaapi",
+        help="comma-separated hardware backends to probe and persist (refusal: exit 5)",
+    )
+    persist_parser.set_defaults(func=cmd_capabilities)
     s = sub.add_parser("maintenance", parents=[common]); s.set_defaults(func=cmd_maintenance)
 
     review = sub.add_parser("review", parents=[common])

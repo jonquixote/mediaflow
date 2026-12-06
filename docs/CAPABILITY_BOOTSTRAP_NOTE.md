@@ -21,11 +21,13 @@ file becomes `{}` (`src/mediaflow/doctor.py:35-55`). A JSON file with an
 
 Two similarly named writers must not be confused:
 
-- `doctor._write_capabilities` exists and would create the parent and replace
-  the file (`src/mediaflow/doctor.py:662-669`), but **no caller exists in
-  `src/mediaflow` at this revision**. In particular, `run_doctor` does not call
-  it. Doctor explicitly says capability facts are written by the daemon after a
-  deliberate retest, never by doctor (`src/mediaflow/doctor.py:916-925`).
+- `doctor._write_capabilities` exists and creates the parent and replaces the
+  file (`src/mediaflow/doctor.py:695-709`). Before the new subcommand it had no
+  caller in `src/mediaflow`. In particular, `run_doctor` does not call it.
+  Doctor explicitly says capability facts are written by the daemon after a
+  deliberate retest, never by doctor (`src/mediaflow/doctor.py:956-965`). The
+  new caller is the separate `capabilities persist` operator path
+  (`src/mediaflow/capabilities.py:66-73`).
 - `Daemon._write_capabilities` is the located production writer
   (`src/mediaflow/daemon.py:272-283`). It is called only when a prior capability
   file has an `ffmpeg_version`, the current version differs, and the automatic
@@ -34,8 +36,10 @@ Two similarly named writers must not be confused:
   `ffmpeg-changed` hold (`src/mediaflow/daemon.py:298-344`). A missing,
   incomplete, deferred or failed retest does not establish that file.
 
-This creates the fresh-install bootstrap problem: the only production write
-path requires a prior versioned file, but there is no initial writer.
+Before the explicit subcommand described below, this created the fresh-install
+bootstrap problem: the daemon write path required a prior versioned file. The
+new `capabilities persist` operator subcommand adds a second, separately gated
+writer for complete tri-state probe facts; doctor itself remains read-only.
 
 ## 2. What the daemon needs before it starts work
 
@@ -91,10 +95,12 @@ probes, turn an incomplete result into a complete one, or persist the results.
 `cmd_doctor` prints the report and returns its exit code without calling a
 capability writer (`src/mediaflow/cli.py:433-455`).
 
-**Result:** even a fully completed probe with `--accept-backends none` does not
-produce the versioned on-disk state the daemon needs. It is evidence output for
-John to review, not a usable bootstrap by itself. Default doctor also does not
-create that state (`src/mediaflow/doctor.py:916-925`).
+**Result:** `--accept-backends none` alone still does not produce on-disk
+state. It is independent of persistence. A completed probe also needs the
+separate `capabilities persist` operator command and its pre-write gate;
+doctor never writes (`src/mediaflow/doctor.py:956-965`). Negative completed
+facts may be persisted for remux bootstrap, but are not encode capability or
+HW-001/002 acceptance evidence.
 
 <!-- Page 2 -->
 
@@ -107,14 +113,13 @@ The main unit already supplies `User=mediaflow`, `Group=media`,
 it, so no account `usermod` is needed. Actual behavior on john-server's
 systemd 259 remains unverified.
 
-A future, separately approved persistence command could run in a transient
-unit with the same identity and device access. The following is **an example
-for the proposed flag in section 7; it does not work at current code** because
-`--persist-capabilities` is not implemented:
+The implemented `capabilities persist` operator command can run in a transient
+unit with the same identity and device access. It remains **NOT AUTHORIZED**,
+and the new subcommand must be used only after separate approval:
 
 ```sh
-# NOT AUTHORIZED: FUTURE DESIGN ONLY; current CLI rejects this flag.
-# Run only after the new flag is separately reviewed, tested and approved.
+# NOT AUTHORIZED: the subcommand is implemented, but no host run is approved.
+# Run only after separate approval.
 sudo systemd-run --wait --pipe \
   -p User=mediaflow -p Group=media \
   -p SupplementaryGroups="render video" \
@@ -129,14 +134,13 @@ sudo systemd-run --wait --pipe \
   -p DeviceAllow=/dev/urandom rw \
   -p DeviceAllow=/dev/dri/renderD128 rw \
   /opt/mediaflow/venv/bin/mediaflow --config /etc/mediaflow/config.toml \
-  doctor --capabilities --backends qsv,vaapi \
-  --accept-backends none --persist-capabilities --json
+  capabilities persist --backends qsv,vaapi --json
 ```
 
 This supplies render/video in the process context rather than the account
 database. It must not run concurrently with another expensive operation:
 capability probes take the exclusive processing slot
-(`src/mediaflow/doctor.py:505-521`; `src/mediaflow/supervision.py:983-1024`).
+(`src/mediaflow/doctor.py:538-554`; `src/mediaflow/supervision.py:983-1024`).
 The transient `RuntimeDirectory` properties create the configured runtime
 directory before the main service starts (`systemd/mediaflow.service:20-23`).
 Run the transient unit **only with the main service stopped**, both to avoid
@@ -150,64 +154,90 @@ restart is implicitly approved by this note.
 
 ## 6. Is there a documentation-only route?
 
-There is **no supported documentation-only CLI route** at this revision:
+Before this implementation there was no supported CLI route. The new
+`capabilities persist` operator subcommand is the deliberately small production
+route; it is not a documentation-only workaround and no host run has been
+approved.
 
-- default doctor does not write;
-- `doctor --capabilities` does not write;
-- `--accept-backends none` changes acceptance, not persistence;
-- the daemon's only writer requires a prior versioned file.
-
-A hand-written JSON file is not acceptable: schema 2 alone would not prove
+A hand-written JSON file remains unacceptable: schema 2 alone would not prove
 complete probes, and guessing `ffmpeg_version`, `completed`, backend facts or
 `libvmaf` would fabricate evidence. Calling private helpers from a custom
-Python one-liner is also not an approved route. It would be new operator code,
-would bypass the reviewed CLI/acceptance boundary, and would be harder to
-review and test than one explicit flag. Do not use either workaround.
+Python one-liner is also not an approved route because it bypasses the reviewed
+CLI/acceptance boundary. Do not use either workaround.
 
-The smallest honest production route therefore needs a small code change and
-its own separate code-review task. Nothing in this document implements it.
+## 7. Implemented smallest code change: `capabilities persist`
 
-## 7. Proposed smallest code change: `--persist-capabilities`
+The implemented explicit operator subcommand, **`capabilities persist`**, has
+this narrow contract:
 
-Add one explicit doctor option, **`--persist-capabilities`**, with this narrow
-contract:
-
-1. It is valid only together with `--capabilities`; using it alone is an error.
-2. `cmd_doctor` passes a boolean into `run_doctor`, which already owns the
-  `caps` result (`src/mediaflow/cli.py:433-455`;
-  `src/mediaflow/doctor.py:821-845`).
-3. After probing, persistence is allowed only when all are true:
+1. It is a separate command, not a doctor option. Doctor never receives a
+   persistence flag and never writes state (`src/mediaflow/cli.py:433-458`).
+   `cmd_capabilities` loads the configuration and calls the persistence
+   function; an unsupported backend is refused before probing.
+2. `persist_capabilities` invokes the same fake-or-real
+   `run_capability_tests` used by doctor, then applies its own gate
+   (`src/mediaflow/capabilities.py`). The doctor report and its
+   `--accept-backends` policy are not inputs to persistence.
+3. Persistence is allowed only when all are true:
    - `caps["completed"] is True`;
    - `caps["state"] == OperationState.SUCCEEDED.value`;
-   - `caps["ffmpeg_version"]` is non-empty;
-   - `caps["libvmaf"] is not None`;
-   - every requested backend was actually probed, with no software backend.
-4. Only then call the existing `_write_capabilities(config, caps)` helper
-   (`src/mediaflow/doctor.py:662-669`). This preserves its atomic
-   temporary-file/replace behavior and the nested `state_dir` path.
+   - `caps["ffmpeg_version"]` is non-empty and comes from the same configured
+     ffmpeg binary used for the probes;
+   - `caps["libvmaf"] is not None` (`False` is a valid negative fact);
+   - every requested backend has a complete record with `state == "succeeded"`,
+     `incomplete` absent or `False`, `spawn_failed` absent or `False`, and
+     non-null `available`/`hevc8`/`hevc10` facts;
+   - only QSV/VAAPI was requested. Software and unknown backends are refused
+     before probing.
+4. Only then is the existing atomic `_write_capabilities(config, caps)` helper
+   called (`src/mediaflow/doctor.py:695-709`). It writes the current tri-state
+   schema under the nested `state_dir` path.
 5. Any incomplete, deferred, cancelled, failed, unknown or spawn-failed result
-   returns nonzero and **does not replace an existing valid file**. The new
-   pre-write gate must enforce this rule: `_write_capabilities` itself
-   unconditionally replaces when called (`src/mediaflow/doctor.py:662-669`);
-   the tri-state docstring (`doctor.py:423-430`) is not enforcement.
-6. `--accept-backends none` remains independent: it affects report acceptance,
-   not whether completed facts may be persisted. Completed negative backend
-   facts may be useful for remux bootstrap, but must not be presented as encode
+   returns **exit 5**, distinct from probe/doctor outcomes 0/2/3/4 and from
+   ConfigError 4, and does not replace an existing valid file. The new
+   pre-write gate enforces that rule; `_write_capabilities` itself replaces
+   when called (`src/mediaflow/doctor.py:695-709`). If atomic replacement
+   fails, the previous file remains and the temporary `.tmp` file is removed.
+6. Doctor's `--accept-backends none` remains independent: it changes only
+   doctor's report acceptance class and never writes. The separate persist
+   subcommand has no acceptance-policy option. Completed negative backend facts
+   may be useful for remux bootstrap, but must not be presented as encode
    capability or as satisfying HW-001/HW-002.
+7. A render-device open or permission failure is classified as incomplete, not
+   as a hardware negative. The persistence gate therefore refuses it and leaves
+   any prior valid file unchanged.
 
-Required future tests, not run here: first-file creation; complete negative
-facts; incomplete/deferred/no-version preservation of a prior valid file;
-non-null `libvmaf` requirement; no software; `state_dir` nesting; service
-identity and render access; and proof that `--accept-backends none` changes
-report class only. The change is small because it adds an explicit CLI gate
-around the existing probe and writer rather than a new probe or persistence
-format.
+Verification with fake probes and scratch paths only: first-file creation;
+complete negative facts; incomplete/deferred/cancelled/failed/no-version
+preservation; null `libvmaf`; no software; nested `state_dir`; render-open
+failure; failed atomic replacement and temporary cleanup; daemon hold removal
+with negative facts while encode planning still fails; and independence of
+`--accept-backends none`. The change is small because it adds an explicit CLI
+gate around the existing probe and writer rather than a new probe or format.
 
-## 8. Acceptance boundary
+## 8. Probe paths, file ownership and acceptance boundary
 
-Until that separately reviewed code change exists, this note supplies no
-bootstrap command. Do not hand-edit `capabilities.json`, invoke private helpers,
-or treat a doctor report as persisted state. If the flag is later implemented,
-its command and evidence still require explicit approval before the probes and
-write, and remux-only operation remains subject to every other checkpoint and
-hardware gate.
+Probe outputs are written under `tempfile.TemporaryDirectory(prefix=
+"mediaflow-caps-")` (`src/mediaflow/doctor.py:577-600`), which means the
+system temporary directory (normally `/tmp`, or `TMPDIR` if set), **not** the
+media library. `run_capability_tests` itself does not call `Engine.start()` and
+does not require the media pipeline to exist; it needs the configured runtime
+lock directory and writable system temporary directory
+(`src/mediaflow/doctor.py:538-554`; `src/mediaflow/supervision.py:983-1024`).
+A full `run_doctor` subsequently reports missing media paths and enabled-preset
+folders as doctor failures (`src/mediaflow/doctor.py:1011-1046,1126-1149`), so
+media initialization is still required for full doctor acceptance, but not for
+the capability probe operation itself.
+
+The file is created by the service identity. Its owner/group are therefore
+`mediaflow:media` when run with the unit identity. `tmp.write_text` creates the
+file with ordinary `0666` permissions filtered by the process umask, yielding
+`0664` under the unit's `UMask=0002` (`systemd/mediaflow.service:20-23`;
+`src/mediaflow/doctor.py:695-709`). No recursive ownership change is needed.
+
+The implemented command remains **NOT AUTHORIZED**. Do not hand-edit
+`capabilities.json`, invoke private helpers, or treat a printed doctor report
+as persisted state. Before any real probe/write, record separate approval for
+the exact transient unit, binary, backends, and state path. Persist refusal is
+exit **5**; a null `libvmaf` refuses rather than writing. Remux-only operation
+remains subject to every other checkpoint and hardware gate.

@@ -79,6 +79,7 @@ class Check:
 @dataclass
 class DoctorReport:
     checks: list[Check]
+    persist_refused: bool = False
 
     @property
     def required_failures(self) -> list[Check]:
@@ -110,8 +111,10 @@ class DoctorReport:
 
     @property
     def exit_code(self) -> int:
-        """0 pass; 2 required failure; 3 enabled-feature failure; 4 required unknown."""
+        """0 pass; 2 required failure; 3 enabled-feature failure; 4 required unknown; 5 persist refused."""
 
+        if self.persist_refused:
+            return 5
         if self.required_failures:
             return 2
         if self.feature_failures:
@@ -223,6 +226,20 @@ def _rate_control(stderr: str) -> str:
     return "unknown"
 
 
+def _render_access_failure(stderr: str) -> bool:
+    """Recognize device-open/permission failures, not encoder unsupported facts."""
+    text = (stderr or "").casefold()
+    render_named = any(token in text for token in (
+        "/dev/dri", "renderd128", "render node", "drm device", "vaapi_device",
+    ))
+    open_failure = any(token in text for token in (
+        "permission denied", "operation not permitted", "cannot open",
+        "could not open", "failed to open", "open failed", "error opening",
+        "no such file or directory", "device or resource busy",
+    ))
+    return render_named and open_failure
+
+
 def _encode_probe(
     ffmpeg: str,
     backend: str,
@@ -302,6 +319,22 @@ def _encode_probe(
             "reasons": list(process.reasons),
             "timeout_type": process.timeout_type,
             "spawn_failed": True,
+            "incomplete": True,
+            "command": [a for a in argv if str(output) not in a][:4] + ["..."],
+        }
+    if process.state is not OperationState.SUCCEEDED and _render_access_failure(
+        process.stderr or ""
+    ):
+        return {
+            "available": None,
+            "hevc8": None,
+            "hevc10": None,
+            "rate_control": "unknown",
+            "error": (process.reason or process.stderr or "render device could not be opened")[-500:],
+            "state": process.state.value,
+            "reasons": [*process.reasons, "render-device-inaccessible"],
+            "timeout_type": process.timeout_type,
+            "spawn_failed": False,
             "incomplete": True,
             "command": [a for a in argv if str(output) not in a][:4] + ["..."],
         }
@@ -663,10 +696,17 @@ def _write_capabilities(config: Any, caps: dict) -> None:
     path = Path(getattr(config, "capabilities_path", Path(getattr(config, "state_dir", "/var/lib/mediaflow")) / "capabilities.json"))
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(caps, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    with open(tmp, "rb") as fh:
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
+    try:
+        tmp.write_text(json.dumps(caps, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        with open(tmp, "rb") as fh:
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except FileNotFoundError:
+            pass
+        raise
 
 
 def _docs_dir() -> Path:
