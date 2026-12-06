@@ -78,6 +78,27 @@ lock directory and writable system temporary directory
 (`src/mediaflow/doctor.py:538-554`). Full doctor acceptance still checks the
 media layout (`src/mediaflow/doctor.py:1011-1046,1126-1149`).
 
+### `ffmpeg_version` comes from the probe binary
+
+`run_capability_tests` selects `ffmpeg` from its argument or `config.ffmpeg`
+(`src/mediaflow/doctor.py:445-478`). It passes that same variable to
+`_ffmpeg_version_process(ffmpeg, ...)` and assigns the returned value to
+`results["ffmpeg_version"]` (`src/mediaflow/doctor.py:556-564`). It then passes
+the same `ffmpeg` variable to `_encode_probe` for each requested backend
+(`src/mediaflow/doctor.py:577-600`) and to the libvmaf filter probe
+(`src/mediaflow/doctor.py:621-645`). Thus the persisted version belongs to the
+binary used for the probes, not to an unrelated system ffmpeg. Empty stdout
+becomes the sentinel `"unknown"` (`src/mediaflow/doctor.py:194-205`) and the
+persistence gate refuses it (`src/mediaflow/capabilities.py:33-35`).
+
+The main unit sets `PrivateTmp=yes` and permits writes only to
+`/var/lib/mediaflow` and `/run/mediaflow` (`systemd/mediaflow.service:33-48`).
+The transient example mirrors that private temporary directory, so its probe
+videos are not written into the host's ordinary `/tmp` namespace. Actual
+presence and accessibility of `/dev/dri/renderD128` on john-server is
+**unverified**; the `DeviceAllow` line is only a configured grant, not evidence
+that the device works.
+
 ## 5. Service identity and approval
 
 The unit already supplies `User=mediaflow`, `Group=media`,
@@ -95,9 +116,8 @@ separate approval. It is **NOT AUTHORIZED**:
 sudo systemd-run --wait --pipe \
   -p User=mediaflow -p Group=media \
   -p SupplementaryGroups="render video" \
-  -p UMask=0002 -p ProtectSystem=strict \
+  -p UMask=0002 -p ProtectSystem=strict -p PrivateTmp=yes \
   -p RuntimeDirectory=mediaflow -p RuntimeDirectoryMode=2775 \
-  -p ReadWritePaths=/srv/media \
   -p ReadWritePaths=/var/lib/mediaflow \
   -p ReadWritePaths=/run/mediaflow \
   -p DevicePolicy=closed \
@@ -114,3 +134,25 @@ restart: the `if prior:` branch does not clear the existing in-memory
 `capability-unknown` reason (`src/mediaflow/daemon.py:298-303,357-366`).
 Starting with the file already present avoids that stale hold. No probe or
 restart is implicitly approved.
+
+## 6. Later runs, overwrite and correcting a wrong negative
+
+A later **complete** persistence run replaces the existing file atomically with
+the new result: `_write_capabilities` writes and fsyncs a temporary file, then
+calls `os.replace(tmp, path)` (`src/mediaflow/doctor.py:695-709`). There is no
+automatic backup of the previous content, so preserve a separate known-good
+copy before a later run if rollback may be needed. A later incomplete run
+refuses and leaves the existing file unchanged.
+
+If the daemon is running when a valid new file is written, an approved restart
+is required. The `if prior:` branch clears only the database setting, not the
+engine's existing in-memory `capability-unknown` reason
+(`src/mediaflow/daemon.py:298-303,357-366`). Starting with the file already
+present avoids that stale hold.
+
+To correct a mistakenly persisted negative, run a new **complete** probe whose
+result is correct; its atomic replace overwrites the mistaken file. An
+incomplete or failed correction attempt is not evidence and does not correct
+it. In that case stop, restore the separately preserved known-good copy or
+obtain separate approval for removal and a fresh probe, and never hand-edit the
+JSON to turn a negative into a positive.

@@ -123,9 +123,8 @@ and the new subcommand must be used only after separate approval:
 sudo systemd-run --wait --pipe \
   -p User=mediaflow -p Group=media \
   -p SupplementaryGroups="render video" \
-  -p UMask=0002 -p ProtectSystem=strict \
+  -p UMask=0002 -p ProtectSystem=strict -p PrivateTmp=yes \
   -p RuntimeDirectory=mediaflow -p RuntimeDirectoryMode=2775 \
-  -p ReadWritePaths=/srv/media \
   -p ReadWritePaths=/var/lib/mediaflow \
   -p ReadWritePaths=/run/mediaflow \
   -p DevicePolicy=closed \
@@ -136,6 +135,24 @@ sudo systemd-run --wait --pipe \
   /opt/mediaflow/venv/bin/mediaflow --config /etc/mediaflow/config.toml \
   capabilities persist --backends qsv,vaapi --json
 ```
+
+`run_capability_tests` chooses `ffmpeg` from its argument or `config.ffmpeg`
+(`src/mediaflow/doctor.py:445-478`). It passes that same variable to
+`_ffmpeg_version_process(ffmpeg, ...)` and stores the result in
+`results["ffmpeg_version"]` (`src/mediaflow/doctor.py:556-564`), then passes
+the identical variable to each `_encode_probe` and the libvmaf filter probe
+(`src/mediaflow/doctor.py:577-600,621-645`). The persisted version therefore
+comes from the same binary used by the probes. Empty version stdout becomes
+`"unknown"` (`src/mediaflow/doctor.py:194-205`) and is refused
+(`src/mediaflow/capabilities.py:33-35`).
+
+The main unit sets `PrivateTmp=yes` and permits writes only to
+`/var/lib/mediaflow` and `/run/mediaflow` (`systemd/mediaflow.service:33-48`).
+The transient example mirrors that private temporary directory, so its probe
+videos are not written into the host's ordinary `/tmp` namespace. Actual
+presence and accessibility of `/dev/dri/renderD128` on john-server is
+**unverified**; `DeviceAllow` is a configured grant, not evidence of a working
+render device.
 
 This supplies render/video in the process context rather than the account
 database. It must not run concurrently with another expensive operation:
@@ -241,3 +258,24 @@ as persisted state. Before any real probe/write, record separate approval for
 the exact transient unit, binary, backends, and state path. Persist refusal is
 exit **5**; a null `libvmaf` refuses rather than writing. Remux-only operation
 remains subject to every other checkpoint and hardware gate.
+
+## 9. Later complete runs and correcting a wrong negative
+
+A later **complete** persistence run atomically replaces the existing file:
+the helper writes and fsyncs a temporary file, then calls `os.replace(tmp,
+path)` (`src/mediaflow/doctor.py:695-709`). There is no automatic backup, so
+preserve a separate known-good copy before a later run if rollback may be
+needed. A later incomplete run refuses and leaves the old file unchanged.
+
+If the daemon is running when a valid new file is written, an approved restart
+is required because `if prior:` clears only the database setting, not the
+engine's in-memory `capability-unknown` reason
+(`src/mediaflow/daemon.py:298-303,357-366`). Starting with the file already
+present avoids that stale hold.
+
+To correct a mistakenly persisted negative, run a new **complete** probe whose
+result is correct; its atomic replace overwrites the mistaken file. An
+incomplete or failed correction attempt is not evidence and does not correct
+it. Stop, restore the separately preserved known-good copy or obtain separate
+approval for removal and a fresh probe, and never hand-edit the JSON to turn a
+negative into a positive.
